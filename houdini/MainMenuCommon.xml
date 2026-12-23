@@ -9,13 +9,13 @@
       <insertBefore>help_menu</insertBefore>
 
       <scriptItem id="webexport.add_node">
-        <label>Add Web Export LOP</label>
+        <label>Add Web Export Node</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.add_web_export_node(kwargs)]]></scriptCode>
       </scriptItem>
 
       <scriptItem id="webexport.open_panel">
-        <label>Open Report Panel</label>
+        <label>Open the Panel</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.open_report_panel(kwargs)]]></scriptCode>
       </scriptItem>
@@ -23,27 +23,33 @@ webexport_shelf.open_report_panel(kwargs)]]></scriptCode>
       <separatorItem id="webexport_sep_1"/>
 
       <scriptItem id="webexport.check_stage">
-        <label>Check Stage (Read-Only)</label>
+        <label>Check</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.check_stage(kwargs)]]></scriptCode>
       </scriptItem>
 
       <scriptItem id="webexport.export_stage">
-        <label>Export Web Formats</label>
+        <label>Export</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.export_stage(kwargs)]]></scriptCode>
       </scriptItem>
 
       <scriptItem id="webexport.preview_viewer">
-        <label>Preview in Browser</label>
+        <label>Preview</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.preview_viewer(kwargs)]]></scriptCode>
       </scriptItem>
 
       <separatorItem id="webexport_sep_2"/>
 
+      <scriptItem id="webexport.show_shelf">
+        <label>Show the Shelf</label>
+        <scriptCode><![CDATA[import webexport_shelf
+webexport_shelf.show_shelf(kwargs)]]></scriptCode>
+      </scriptItem>
+
       <scriptItem id="webexport.preflight">
-        <label>Run Preflight Check...</label>
+        <label>Check the Installation...</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.run_preflight(kwargs)]]></scriptCode>
       </scriptItem>

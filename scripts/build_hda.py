@@ -35,16 +35,19 @@ from webexport import hou_node
 hou_node.badge(hou.pwd())
 """
 
+# The page's settings, the most used first. Names are for good: scenes and scripts hold them. Labels are not.
 WEB_SETTINGS = (
-    # name, label, kind, default
-    ("web_title", "Title", "string", ""),
-    ("web_camera", "Camera", "cam", ""),
-    ("web_hudvs", "HUD Variant Sets", "string", ""),
-    ("web_showproxy", "Show Proxy", "toggle", False),
-    ("web_bgblur", "Background Blur", "float", 0.35),
-    ("web_exposure", "Exposure Offset", "float", 0.0),
-    ("web_showhud", "Show HUD", "toggle", True),
+    # name, label, kind, default, help
+    ("web_title", "Title", "string", "", "The page's title. Empty: the stage's file name."),
+    ("web_camera", "Camera", "cam", "", "The camera the page opens with. Empty: the first on the stage."),
+    ("web_exposure", "Exposure", "float", 0.0, "In stops, on top of the stage's own exposure."),
+    ("web_bgblur", "Background Blur", "float", 0.35, "How soft the dome looks behind the scene."),
+    ("web_showhud", "Show Title and Look Buttons", "toggle", True, "Off: the picture alone."),
+    ("web_hudvs_limit", "Only These Variant Sets", "toggle", False, "Off: every variant set gets look buttons."),
+    ("web_hudvs", "Look Buttons For", "string", "", "Variant set names, with a space or a comma between."),
+    ("web_showproxy", "Show Proxy Geometry", "toggle", False, "Starts the USD viewer with proxy prims visible."),
 )
+NOT_CHECKED = "Not checked yet. Check reads the stage and writes nothing."
 
 
 def lop_network():
@@ -59,8 +62,7 @@ def build_contents(sub):
     out = sub.node("output0") or sub.createNode("output", "output0", exact_type_name=True)
     out.parm("outputidx").set(0)
     # The badge is a Python Script LOP in the cook chain: it shows the verdict as a node
-    # message, and fails the cook on FIX FIRST. Joe's decision of 2026-11-11
-    # (fix-first-badge). The script is two lines and calls webexport.hou_node, so no logic
+    # message, as a warning, so the stage stays in the viewport (Joe, 2026-12-23). The script is two lines and calls webexport.hou_node, so no logic
     # lives in the HDA.
     badge = sub.createNode("pythonscript", BADGE, exact_type_name=True)
     badge.parm("python").set(BADGE_CODE)
@@ -73,58 +75,67 @@ def parm_group():
     """The whole interface, built once in memory and set on the definition in one call."""
     ptg = hou.ParmTemplateGroup()
 
-    formats = hou.FolderParmTemplate("formats", "Formats", folder_type=hou.folderType.Simple)
-    formats.addParmTemplate(hou.ToggleParmTemplate("fmt_usd", "USD Folder", default_value=True,
-                                                  help="One self-contained folder: layers, textures, /WebSettings."))
-    formats.addParmTemplate(hou.ToggleParmTemplate(
-        "fmt_gltf", "glTF", default_value=True,
-        help="One .glb: meshes, PBR, textures, camera, punctual lights, GPU instancing."))
-    formats.addParmTemplate(hou.ToggleParmTemplate(
-        "fmt_x3d", "X3D", default_value=True,
-        help="One .x3d: X3D 4.0, PhysicalMaterial, Switch for looks, DEF/USE instancing."))
-    formats.addParmTemplate(hou.ToggleParmTemplate(
-        "fmt_usdz", "USDZ", default_value=True,
-        help="One .usdz: the USD folder packed into a single archive for Quick Look."))
-    ptg.append(formats)
+    # what you do
+    for name, label, tip in (
+            ("check", "Check", "Reads the stage and reports. Writes no files."),
+            ("export", "Export", "Writes every format that nothing stops."),
+            ("preview", "Preview", "Opens the last exported page.")):
+        ptg.append(hou.ButtonParmTemplate(
+            name, label, join_with_next=(name != "preview"), help=tip,
+            script_callback=f"__import__('webexport.hou_node').hou_node.on_{name}(kwargs)",
+            script_callback_language=hou.scriptLanguage.Python))
 
+    # the answer. A label, so it can't be typed over; a button's callback writes the string it shows.
+    # "block" is Houdini's message look: the text sits left under the buttons, and the label isn't drawn.
+    ptg.append(hou.LabelParmTemplate("status_line", "Status", column_labels=('`chs("status")`',),
+                                     tags={"sidefx::look": "block"}))
+    ptg.append(hou.StringParmTemplate("status", "status", 1, default_value=(NOT_CHECKED,), is_hidden=True))
+    ptg.append(hou.SeparatorParmTemplate("sep_answer"))
+
+    # what goes out, and where
+    formats = (
+        ("fmt_usd", "USD Folder", "The whole stage. Opens in the project's viewer and in any USD app."),
+        ("fmt_gltf", "glTF", "One file and a finished web page. Opens in any browser."),
+        ("fmt_x3d", "X3D", "The open web standard. Opens in X3D viewers."),
+        ("fmt_usdz", "USDZ", "One file for Quick Look on iPhone, iPad and Mac."))
+    for name, label, tip in formats:
+        ptg.append(hou.ToggleParmTemplate(name, label, default_value=True, help=tip,
+                                          join_with_next=(name != formats[-1][0])))
     ptg.append(hou.StringParmTemplate("outdir", "Output Folder", 1,
                                       default_value=("$HIP/web_export",),
                                       string_type=hou.stringParmType.FileReference,
                                       file_type=hou.fileType.Directory,
                                       tags={"filechooser_mode": "write"}))
 
-    ws = hou.FolderParmTemplate("websettings", "Web Settings", folder_type=hou.folderType.Simple)
-    for name, label, kind, default in WEB_SETTINGS:
+    # what can wait: both folders start closed, because every default in them is good
+    ws = hou.FolderParmTemplate("websettings", "Page Settings", folder_type=hou.folderType.Collapsible)
+    for name, label, kind, default, tip in WEB_SETTINGS:
         if kind == "toggle":
-            ws.addParmTemplate(hou.ToggleParmTemplate(name, label, default_value=default))
+            ws.addParmTemplate(hou.ToggleParmTemplate(name, label, default_value=default, help=tip))
         elif kind == "float":
             ws.addParmTemplate(hou.FloatParmTemplate(name, label, 1, default_value=(default,),
-                                                     min=-5.0, max=5.0))
+                                                     min=0.0 if name == "web_bgblur" else -5.0,
+                                                     max=1.0 if name == "web_bgblur" else 5.0, help=tip))
         elif kind == "cam":
             ws.addParmTemplate(hou.StringParmTemplate(
-                name, label, 1, default_value=(default,),
+                name, label, 1, default_value=(default,), help=tip,
                 tags={"sidefx::usdpathtype": "prim",
                       "script_action": "import loputils\nloputils.selectPrimsInParm(kwargs, False)",
                       "script_action_icon": "BUTTONS_reselect"}))
         else:
-            ws.addParmTemplate(hou.StringParmTemplate(name, label, 1, default_value=(default,)))
-    ws.addParmTemplate(hou.ToggleParmTemplate(
-        "web_hudvs_limit", "Limit HUD Variant Sets", default_value=False,
-        help="Off: every variant set gets buttons. On: only the ones listed above."))
+            text = hou.StringParmTemplate(name, label, 1, default_value=(default,), help=tip)
+            if name == "web_hudvs":
+                text.setConditional(hou.parmCondType.DisableWhen, "{ web_hudvs_limit == 0 }")
+            ws.addParmTemplate(text)
     ptg.append(ws)
 
-    report = hou.FolderParmTemplate("report_folder", "Report", folder_type=hou.folderType.Simple)
-    report.addParmTemplate(hou.StringParmTemplate("report", "Report", 1, default_value=("",),
+    report = hou.FolderParmTemplate("report_folder", "Full Report", folder_type=hou.folderType.Collapsible)
+    report.addParmTemplate(hou.StringParmTemplate("report", "Report", 1, default_value=("",), is_label_hidden=True,
                                                   tags={"editor": "1", "editorlines": "10-40"}))
     for name in ("check_verdict", "check_enable"):
         report.addParmTemplate(hou.IntParmTemplate(name, name, 1, default_value=(0,), is_hidden=True))
     report.addParmTemplate(hou.StringParmTemplate("check_message", "check_message", 1,
                                                   default_value=("",), is_hidden=True))
-    for name, label in (("check", "Check"), ("export", "Export"), ("preview", "Preview")):
-        report.addParmTemplate(hou.ButtonParmTemplate(
-            name, label, join_with_next=(name != "preview"),
-            script_callback=f"__import__('webexport.hou_node').hou_node.on_{name}(kwargs)",
-            script_callback_language=hou.scriptLanguage.Python))
     ptg.append(report)
     return ptg
 
@@ -174,15 +185,13 @@ def build(out_path, keep_open=False):
 
 HELP = """= Web Export =
 
-Write a Solaris stage to a self-contained folder for the web, and report what will not
-survive the trip before anything is written.
+Takes a Solaris stage to the web, and tells you first what will look different there.
 
-* **Check** runs the loss report and writes nothing.
-* **Export** writes the folder when nothing blocks.
-* **Preview** starts the repo's viewer server on port 5180 and opens it.
+* **Check** reads the stage and writes no files.
+* **Export** writes every format that nothing stops.
+* **Preview** opens the last exported page.
 
-The report is the product: a FIX FIRST verdict means the folder would not load or would
-look wrong in the browser. The census card is in the repo at docs/census.md.
+**Status** has the answer. The Web Export panel lists each thing to fix, by its name in your scene.
 """
 
 

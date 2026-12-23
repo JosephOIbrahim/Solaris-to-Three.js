@@ -93,7 +93,7 @@ def _quicklook(inv: Inventory) -> list[LossItem]:
         items.append(_item("changes", "materialx", materialx,
                            "kept, but Quick Look reads little of a MaterialX network: "
                            "the UsdPreviewSurface if one is bound, else a flat colour",
-                           "bind a UsdPreviewSurface for Quick Look, or accept the approximation"))
+                           "bind a UsdPreviewSurface, or accept the approximation"))
     other = [m.path for m in inv.materials if m.kind == "other"]
     if other:
         items.append(_item("changes", "shader_not_read", other,

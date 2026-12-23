@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pxr import Usd, UsdGeom, UsdShade
 
-from ..inventory import Inventory
+from ..inventory import Inventory, one_frame_only
 from ..lights import AREA, PUNCTUAL, lost_shaping
 from ..meshes import attr_value, display_color, drawn, material_parts
 from ..report import LossItem, LossReport
@@ -42,6 +42,13 @@ def material_losses(stage: Usd.Stage, inv: Inventory, fmt: str, tc: Usd.TimeCode
 def _material_item(lost: dict[str, list[str]], fmt: str) -> LossItem:
     return _item("changes", "material_input", _lines(lost), f"left out; the {NAMES[fmt]} file has no place for it",
                  "bake it into the colour, roughness, metallic or normal map")
+
+
+def one_frame_items(stage) -> list[LossItem]:
+    """What moves in Houdini but reaches every format as a single frame."""
+    frozen = one_frame_only(stage)
+    return [_item("changes", "one_frame", frozen, "one frame only, the one Houdini is on",
+                  "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export")] if frozen else []
 
 
 def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> list[LossItem]:

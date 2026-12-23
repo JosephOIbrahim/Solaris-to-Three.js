@@ -33,6 +33,7 @@ from pxr import Ar, Sdf, Usd, UsdUtils
 
 from .. import textures
 from ..inventory import _norm, inside, is_absolute
+from ..progress import tick
 from ..report import LossItem, LossReport
 from ..settings import SETTINGS_PATH, read_settings, write_settings
 from ..validate import validate_folder, web_census
@@ -322,6 +323,7 @@ class UsdFolderWriter:
         out_dir.mkdir(parents=True, exist_ok=True)
         written = []
         for placed in plan.files[1:] + plan.files[:1]:  # the root last, so it opens on finished files
+            tick()
             dst = out_dir / placed.dest
             textures.copy(placed.source, dst)
             if placed.rewrite:

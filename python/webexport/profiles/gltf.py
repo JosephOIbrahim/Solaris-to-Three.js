@@ -19,11 +19,11 @@ translation, and the writer's structural validation catches its own mistakes.
 """
 from __future__ import annotations
 
-from ..inventory import Inventory, animated_attributes, one_frame_only, xform_animated
+from ..inventory import Inventory, animated_attributes, xform_animated
 from ..lights import AREA, DOMES, PUNCTUAL, read_light, sky_image
 from ..meshes import stage_time_code
 from ..report import LossItem
-from .shared import stage_items
+from .shared import one_frame_items, stage_items
 
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
 
@@ -54,14 +54,14 @@ class GltfProfile:
                    if t.path in material_images and not t.is_udim and t.ext in EMBEDDABLE and not t.exists]
         if missing:
             items.append(_item("blocks", "missing_image", missing, "missing, so the file would not load",
-                               "put the image where the stage points"))
+                               "fix the path, or put the file there"))
         udim = [t.path for t in self.inv.textures if t.is_udim]
         if udim:
             items.append(_item("blocks", "udim_texture", udim, "not loaded: glTF has no UDIM",
                                "bake the tiles to one map"))
         if self.inv.composition.errors:
             items.append(_item("blocks", "composition_error", self.inv.composition.errors,
-                               "part of the stage does not load", "fix or remove the broken arc"))
+                               "part of the stage does not load", "fix or remove the broken reference, payload or sublayer"))
         good = [t.path for t in self.inv.textures
                 if t.path in material_images and not t.is_udim and t.exists and t.ext in EMBEDDABLE]
         if good:
@@ -100,12 +100,7 @@ class GltfProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
-        frozen = one_frame_only(self.stage) if self.stage is not None else []
-        if frozen:
-            items.append(_item("changes", "one_frame", frozen,
-                               "one frame only, the one Houdini is on",
-                               "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export"))
-        return items
+        return items + (one_frame_items(self.stage) if self.stage is not None else [])
 
     def _lights(self) -> list[LossItem]:
         """Punctual lights are glTF's own. Area lights and the dome travel as extras, and only the
@@ -174,7 +169,7 @@ class GltfProfile:
         if materialx:
             items.append(_item("changes", "materialx", materialx,
                                "its UsdPreviewSurface, else plain values and images",
-                               "bind a UsdPreviewSurface for glTF, or accept the approximation"))
+                               "bind a UsdPreviewSurface, or accept the approximation"))
         other = [m.path for m in self.inv.materials if m.kind == "other"]
         if other:
             items.append(_item("changes", "shader_not_read", other,

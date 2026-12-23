@@ -18,9 +18,9 @@ from __future__ import annotations
 
 from pxr import Usd
 
-from ..inventory import Inventory, animated_attributes, one_frame_only, scale_animated, xform_animated
+from ..inventory import Inventory, animated_attributes, scale_animated, xform_animated
 from ..report import LossItem
-from .shared import stage_items
+from .shared import one_frame_items, stage_items
 
 FETCHABLE = {".png", ".jpg", ".jpeg"}
 PUNCTUAL = {"SphereLight": "a point light", "DistantLight": "a directional light",
@@ -53,14 +53,14 @@ class X3dProfile:
                    if t.path in material_images and not t.is_udim and t.ext in FETCHABLE and not t.exists]
         if missing:
             items.append(_item("blocks", "missing_image", missing, "missing, so the texture would not load",
-                               "put the image where the stage points"))
+                               "fix the path, or put the file there"))
         udim = [t.path for t in self.inv.textures if t.is_udim]
         if udim:
             items.append(_item("blocks", "udim_texture", udim, "not loaded: X3D has no UDIM",
                                "bake the tiles to one map"))
         if self.inv.composition.errors:
             items.append(_item("blocks", "composition_error", self.inv.composition.errors,
-                               "part of the stage does not load", "fix or remove the broken arc"))
+                               "part of the stage does not load", "fix or remove the broken reference, payload or sublayer"))
         good = [t.path for t in self.inv.textures
                 if t.path in material_images and not t.is_udim and t.exists and t.ext in FETCHABLE]
         if good:
@@ -116,12 +116,7 @@ class X3dProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
-        frozen = one_frame_only(self.stage) if self.stage is not None else []
-        if frozen:
-            items.append(_item("changes", "one_frame", frozen,
-                               "one frame only, the one Houdini is on",
-                               "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export"))
-        return items
+        return items + (one_frame_items(self.stage) if self.stage is not None else [])
 
     def _lights(self) -> list[LossItem]:
         items = []
@@ -151,7 +146,7 @@ class X3dProfile:
         if materialx:
             items.append(_item("changes", "materialx", materialx,
                                "its UsdPreviewSurface, else plain values, colour image",
-                               "bind a UsdPreviewSurface for X3D, or accept the approximation"))
+                               "bind a UsdPreviewSurface, or accept the approximation"))
         other = [m.path for m in self.inv.materials if m.kind == "other"]
         if other:
             items.append(_item("changes", "shader_not_read", other,

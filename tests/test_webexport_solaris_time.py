@@ -82,12 +82,25 @@ class SolarisTimeTest(unittest.TestCase):
         self.assertIn("animation", items)
 
     def test_an_uncached_network_says_it_is_a_still(self):
-        for fmt in ("gltf", "x3d"):
+        for fmt in api.FORMATS:
             with self.subTest(fmt=fmt):
                 _result, items = self.export(lop_stage([12]), fmt)
                 self.assertEqual(items["one_frame"].severity, "changes")
                 self.assertEqual(list(items["one_frame"].examples), ["/scene/ball/mesh"])
                 self.assertNotIn("animation", items)
+
+    def test_a_cached_network_states_its_range_in_usd(self):
+        moving, deforming = lop_stage(range(1, 25)), lop_stage([])
+        points = UsdGeom.Mesh.Get(deforming, "/scene/ball/mesh").GetPointsAttr()
+        for frame in range(1, 25):
+            points.Set([p + Gf.Vec3f(0, frame, 0) for p in QUAD], frame)
+        for fmt in ("usd_folder", "usdz"):
+            for name, stage in (("moving", moving), ("deforming", deforming)):
+                with self.subTest(fmt=fmt, stage=name):
+                    result = api.export(stage, [fmt], self.out / name / fmt)[0]
+                    written = Usd.Stage.Open(str(result.entry_file))
+                    self.assertEqual((written.GetStartTimeCode(), written.GetEndTimeCode()), (1.0, 24.0))
+            self.assertFalse(stage.HasAuthoredTimeCodeRange(), "the artist's stage was changed")
 
     def test_deforming_points_say_so_too(self):
         stage = lop_stage([])

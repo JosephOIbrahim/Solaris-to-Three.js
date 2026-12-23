@@ -8,6 +8,7 @@ this module only locates LOP nodes, wires the HDA, and opens/drives the panel.
 """
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 import hou
@@ -49,19 +50,24 @@ def _status(message: str, severity=None) -> None:
         pass
 
 
-def active_lop_network(kwargs: dict[str, Any] | None = None):
+def _holds_lops(node) -> bool:
+    category = node.childTypeCategory() if node is not None else None  # None for a node with no network
+    return category is not None and category.name() == "Lop"
+
+
+def active_lop_network(kwargs: dict[str, Any] | None = None, create: bool = False):
     """Best Solaris LOP network: current pane's LOP pwd, selected node's parent, or /stage."""
     kwargs = kwargs or {}
     pane = kwargs.get("pane")
     if pane is not None and hasattr(pane, "pwd"):
         pwd = pane.pwd()
-        if pwd is not None and pwd.childTypeCategory().name() == "Lop":
+        if _holds_lops(pwd):
             return pwd
 
     for node in hou.selectedNodes():
         if _is_lop_node(node):
             return node.parent()
-        if node.childTypeCategory().name() == "Lop":
+        if _holds_lops(node):
             return node
 
     ui = getattr(hou, "ui", None)
@@ -69,15 +75,15 @@ def active_lop_network(kwargs: dict[str, Any] | None = None):
         net_pane = ui.paneTabOfType(hou.paneTabType.NetworkEditor)
         if net_pane is not None and hasattr(net_pane, "pwd"):
             pwd = net_pane.pwd()
-            if pwd is not None and pwd.childTypeCategory().name() == "Lop":
+            if _holds_lops(pwd):
                 return pwd
 
     stage = hou.node("/stage")
-    if stage is not None and stage.childTypeCategory().name() == "Lop":
+    if _holds_lops(stage):
         return stage
 
     obj = hou.node("/obj")
-    if obj is not None:
+    if create and obj is not None:
         return obj.createNode("lopnet", "stage")
     return None
 
@@ -113,8 +119,14 @@ def find_web_export_node(kwargs: dict[str, Any] | None = None):
 
 
 def add_web_export_node(kwargs: dict[str, Any] | None = None):
-    """Create a Web Export LOP in /stage (or active LOP net), wired below the current LOP."""
-    net = active_lop_network(kwargs)
+    """Create a Web Export LOP in /stage (or active LOP net), wired below the current LOP. One undo."""
+    undos = getattr(hou, "undos", None)
+    with undos.group("Add Web Export") if undos is not None else contextlib.nullcontext():
+        return _add_web_export_node(kwargs)
+
+
+def _add_web_export_node(kwargs):
+    net = active_lop_network(kwargs, create=True)
     if net is None:
         _status("Web Export: could not find or create a Solaris LOP network.",
                 getattr(hou.severityType, "Error", None))
@@ -154,79 +166,87 @@ def add_web_export_node(kwargs: dict[str, Any] | None = None):
     return export_node
 
 
-def open_report_panel(kwargs: dict[str, Any] | None = None, node=None, run_check: bool = False):
-    """Focus an open Web Export Python Panel or open it in a floating window."""
-    from webexport.panel import open_floating_panel
+def open_report_panel(kwargs: dict[str, Any] | None = None, node=None):
+    """Show the Web Export panel and point it at the node. None without a Houdini desktop."""
+    from webexport.panel import open_panel
 
-    target = node or find_web_export_node(kwargs) or find_lop_node(kwargs)
-    panel_widget = open_floating_panel(interface_name=PANEL_INTERFACE)
-    if panel_widget is not None and target is not None:
-        if hasattr(panel_widget, "set_target_node"):
-            panel_widget.set_target_node(target, auto_check=run_check)
-    elif panel_widget is None:
-        _status("Web Export: Python Panel requires the Houdini GUI session.",
+    panel_widget = open_panel(interface_name=PANEL_INTERFACE)
+    if panel_widget is None:
+        _status("Web Export: the panel needs the Houdini desktop.",
                 getattr(hou.severityType, "Warning", None))
+        return None
+    target = node or find_web_export_node(kwargs) or find_lop_node(kwargs)
+    if target is not None:
+        panel_widget.set_target_node(target)
     return panel_widget
 
 
+def _message(node) -> str:
+    return node.parm("check_message").evalAsString() if node.parm("check_message") else ""
+
+
 def check_stage(kwargs: dict[str, Any] | None = None):
-    """Run Check on the active Web Export LOP (never writes files) and show the report panel."""
-    from webexport import hou_node
-
-    node = find_web_export_node(kwargs)
-    if node is not None:
-        hou_node.on_check({"node": node})
-        verdict = node.parm("check_message").evalAsString() if node.parm("check_message") else ""
-        _status(f"Web Export Check: {verdict or 'GO'} ({node.path()}).")
-        open_report_panel(kwargs, node=node, run_check=True)
-        return node
-
-    lop = find_lop_node(kwargs)
-    if lop is None:
-        _status("Web Export Check: select a LOP node in /stage first.",
+    """Check the Web Export node, or any selected LOP, in the panel. Never writes files."""
+    node = find_web_export_node(kwargs) or find_lop_node(kwargs)
+    if node is None:
+        _status("Web Export: select a node in /stage first.",
                 getattr(hou.severityType, "Warning", None))
         return None
-
-    open_report_panel(kwargs, node=lop, run_check=True)
-    _status(f"Web Export Check: inspecting {lop.path()} in the Report Panel.")
-    return lop
+    panel_widget = open_report_panel(kwargs, node=node)
+    if panel_widget is not None:
+        panel_widget.run_check()
+    elif _is_web_export_node(node):
+        from webexport import hou_node
+        hou_node.on_check({"node": node})
+        _status(f"Web Export: checked {node.path()}. {_message(node)}".strip())
+    return node
 
 
 def export_stage(kwargs: dict[str, Any] | None = None):
-    """Run Export on the active Web Export LOP (report-first: writes nothing on FIX FIRST)."""
-    from webexport import hou_node
-
+    """Export from the Web Export node, in the panel. A format with a FIX FIRST writes nothing."""
     node = find_web_export_node(kwargs)
     if node is None:
-        _status("Web Export: no Web Export LOP found. Add one with 'Add Web Export' first.",
+        _status("Web Export: there is no Web Export node here. Add one from the shelf first.",
                 getattr(hou.severityType, "Warning", None))
         return None
-
-    hou_node.on_export({"node": node})
-    msg = node.parm("check_message").evalAsString() if node.parm("check_message") else ""
-    _status(f"Web Export: finished on {node.path()}" + (f" ({msg})." if msg else "."))
-    open_report_panel(kwargs, node=node, run_check=False)
+    panel_widget = open_report_panel(kwargs, node=node)
+    if panel_widget is not None:
+        panel_widget.run_export()
+    else:
+        from webexport import hou_node
+        hou_node.on_export({"node": node})
+        _status(f"Web Export: finished {node.path()}. {_message(node)}".strip())
     return node
 
 
 def preview_viewer(kwargs: dict[str, Any] | None = None):
-    """Start the local viewer server (if free) and open the browser to the exported stage."""
-    from webexport import hou_node
-
+    """Show the last export in the panel, or in a browser when there is no panel."""
     node = find_web_export_node(kwargs)
-    if node is not None:
+    if node is None:
+        _status("Web Export: there is no Web Export node here. Add one from the shelf first.",
+                getattr(hou.severityType, "Warning", None))
+        return None
+    panel_widget = open_report_panel(kwargs, node=node)
+    if panel_widget is not None:
+        panel_widget.run_preview()
+    else:
+        from webexport import hou_node
         hou_node.on_preview({"node": node})
-        _status(f"Web Export Preview: opened viewer for {node.path()}.")
-        return node
+    return node
 
-    # Fallback when no Web Export node exists yet: open the viewer root via a minimal shim.
-    class _RootShim:
-        def parm(self, _name):
-            return None
 
-    hou_node.on_preview({"node": _RootShim()})
-    _status("Web Export Preview: opened viewer server.")
-    return None
+def show_shelf(kwargs: dict[str, Any] | None = None):
+    """Put the Web Export shelf in the first shelf set on screen. Houdini keeps it there."""
+    shelf = hou.shelves.shelves().get("web_export")
+    sets = hou.ui.curDesktop().shelfDock().shelfSets()
+    if shelf is None or not sets:
+        _status("Web Export: no shelf set is showing. Turn one on, then try again.",
+                getattr(hou.severityType, "Warning", None))
+        return None
+    if not any(s.name() == shelf.name() for group in sets for s in group.shelves()):
+        sets[0].setShelves(tuple(sets[0].shelves()) + (shelf,))
+    _status("Web Export: the shelf is in your shelf set.")
+    return shelf
 
 
 def run_preflight(kwargs: dict[str, Any] | None = None):
@@ -252,14 +272,14 @@ def run_preflight(kwargs: dict[str, Any] | None = None):
                if report["ok"] else getattr(hou.severityType, "Warning", None))
         try:
             ui.displayMessage(
-                "Web Export Preflight Check: " + ("READY" if report["ok"] else "NEEDS ATTENTION"),
+                "Web Export is installed and ready." if report["ok"] else "Web Export needs attention.",
                 details=summary,
                 details_expanded=True,
                 severity=sev,
-                title="Web Export — Houdini 22 Preflight",
+                title="Web Export: Installation",
             )
         except TypeError:
-            ui.displayMessage(summary, title="Web Export — Houdini 22 Preflight")
+            ui.displayMessage(summary, title="Web Export: Installation")
     else:
         print(summary)
     return report

@@ -28,6 +28,7 @@ from ..lights import PUNCTUAL, read_light
 from ..meshes import (display_color, is_visible, material_parts, prototype_paths, stage_time,
                       prototype_prims, prototype_xform, select_faces, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
+from ..progress import tick
 from ..report import LossReport
 from ..surfaces import losses, read_surface, x3d_maps
 from .base import ExportResult
@@ -375,6 +376,7 @@ class X3dWriter:
             self._variant_switch(container, stage, meshes, material_sets)
         else:
             for prim in meshes:
+                tick()
                 self._mesh(container, prim)
 
         self._instancers(container, stage, protos)
@@ -486,6 +488,7 @@ class X3dWriter:
                     group = ET.SubElement(switch, "Group", {"DEF": self._def("look_" + option)})
                     vset.SetVariantSelection(option)
                     for prim in meshes:
+                        tick()
                         self._mesh(group, prim, label_suffix="_" + option)
             finally:
                 if had_session_sel:

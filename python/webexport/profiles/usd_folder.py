@@ -27,6 +27,7 @@ from ..inventory import Inventory, StageFacts, _norm, gather, is_absolute
 from ..report import LossItem
 from ..validate import census_of, web_census
 from ..writers.usd_folder import FORMAT, FolderPlan, plan_folder
+from .shared import one_frame_items
 
 COPIED_IN = "copied into the export folder, path made relative"
 CANT_COPY = "not found, so it can't be copied in"
@@ -44,7 +45,7 @@ TEXTS = {
     "UDIM textures (no UDIM support)": ("udim_texture", "not loaded: the browser has no UDIM support",
                                         "bake the tiles to one map"),
     "texture formats the browser can't load": ("texture_format", "not loaded by the browser",
-                                               "convert to .png, .jpg or .exr (no conversion in v0.2)"),
+                                               "convert to .png, .jpg or .exr"),
     "missing files": ("missing_file", "missing on the web too", "fix the path, or put the file there"),
     "MaterialX meshes without UVs (render black)": ("materialx_no_uv", "renders black",
                                                     "give the mesh UVs (primvars:st)"),
@@ -64,7 +65,7 @@ PREFIXES = {  # labels with words that change from run to run
     "untested MaterialX nodes": ("untested_materialx_node", "kept; not yet tested in the viewer", None),
 }
 
-ABSOLUTE_PATH = ("absolute_path", CANT_COPY, "point it at a file that exists, or make it relative")
+ABSOLUTE_PATH = ("absolute_path", CANT_COPY, "fix the path, or put the file there")
 VAR_PATH = ("var_path", "a $VAR the export does not expand", "write the path out, or make it relative")
 OUTSIDE_FILE = ("outside_file", CANT_COPY, "fix the path, or put the file there")
 
@@ -216,4 +217,4 @@ class UsdFolderProfile:
         self.jev_note = self.decision[4]
         if self.plan is None:
             self.plan = plan_folder(stage.GetRootLayer())
-        return items_for(self.census, self.decision, self.plan, inv)
+        return items_for(self.census, self.decision, self.plan, inv) + one_frame_items(stage)

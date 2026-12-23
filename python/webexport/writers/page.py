@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import shutil
 from pathlib import Path
 from urllib.parse import quote
@@ -17,6 +18,11 @@ LIBRARY = "solaris-three"  # the folder beside the page
 
 def page_file(entry: Path) -> Path:
     return entry.with_suffix(".html")
+
+
+def page_title(title: str | None) -> str:
+    """The title as a visitor reads it: the stage's file name stands in for one, without its .usda."""
+    return re.sub(r"\.usd[acz]?$", "", title or "", flags=re.IGNORECASE)
 
 
 def write_page(entry: Path, title: str) -> list[Path]:

@@ -22,7 +22,7 @@ A glTF export is a folder you can put on any web host. Nothing in it needs Node,
 
 - The stage through its own camera, whole frame visible at any window shape. Drag to orbit.
 - The dome as sky and reflections, rect and disk lights as area lights, and sphere, spot and distant lights in the units of [lighting.md](lighting.md).
-- One button per look. **Show HUD** off hides the buttons and the title.
+- The title and one word per look, set on the picture. The look you see is underlined. **Show Title and Look Buttons** off leaves the picture alone.
 - Shadows from up to four sphere, spot or distant lights.
 
 ## What it does not show

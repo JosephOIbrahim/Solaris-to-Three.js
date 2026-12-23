@@ -36,10 +36,11 @@ from ..meshes import (bound_material, display_color, instance_groups, is_visible
                       prototype_paths, prototype_prims, prototype_xform, select_faces,
                       stage_time, stage_time_code, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
+from ..progress import tick
 from ..report import LossReport
 from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
 from .base import ExportResult
-from .page import write_page
+from .page import page_title, write_page
 
 FORMAT = "gltf"
 COMPONENT = {"float": 5126, "uint": 5125}
@@ -752,6 +753,7 @@ class GltfWriter:
         cameras = []
         lights = []
         for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+            tick()
             if prim.IsA(UsdGeom.Mesh):
                 if UsdGeom.Imageable(prim).ComputePurpose() in ("default", "render") and not under(prim, protos):
                     self._mesh(glb, prim)
@@ -807,7 +809,7 @@ class GltfWriter:
             raise RuntimeError("the .glb failed its own structural validation: " + "; ".join(problems))
         report = settle(self.report, self.ledger, stage, inv, FORMAT, stage_time_code(stage))
         files = [entry, *([self._sky] if self._sky else []),
-                 *write_page(entry, getattr(settings, "title", "") or entry.stem)]
+                 *write_page(entry, page_title(getattr(settings, "title", "")) or entry.stem)]
         return ExportResult(FORMAT, entry, files, sum(f.stat().st_size for f in files), report, ok)
 
     # -- prims -----------------------------------------------------------------------

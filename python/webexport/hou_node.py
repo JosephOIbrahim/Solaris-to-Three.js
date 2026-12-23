@@ -10,10 +10,14 @@ the node's own parameters, so the report is data first and text second (principl
     on_preview(kwargs)  Preview: start the repo's server on a free port and open it.
 
 The in-chain badge reads three hidden parameters this module writes: `check_verdict`
-(0 GO, 1 GO WITH NOTES, 2 FIX FIRST), `check_message` (the headline) and `check_enable`.
+(0 GO, 1 GO WITH NOTES, 2 FIX FIRST), `check_message` (what the checks found, in the
+panel's words) and `check_enable`. `status` is the line the artist reads. A button writes it;
+the cook never does, because a node that sets its own parameter while cooking cooks again.
 """
 from __future__ import annotations
 
+import contextlib
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -23,6 +27,9 @@ import sys
 import webbrowser
 
 import hou  # the one place this is allowed
+
+from . import preview
+from .progress import Cancelled, watched
 
 PORT = int(os.environ.get("WEBEXPORT_PORT", "5180"))  # 5180 is the repo default; tests use their own
 VERDICT_CODE = {"GO": 0, "GO, WITH NOTES": 1, "FIX FIRST": 2}
@@ -38,7 +45,7 @@ def _repo_root(node) -> str:
 
 
 def incoming_stage(node):
-    """The stage on input 0. Read it there, never from node.stage(): the badge can error the asset."""
+    """The stage on input 0. Read it there, never from node.stage(): the asset may not have cooked."""
     conns = node.inputConnections()
     if not conns:
         return None
@@ -74,16 +81,82 @@ def _put(node, parm_name, value):
         p.set(value)
 
 
+def _no_undo():
+    """The report is an answer, not an edit: Ctrl+Z after a Check must undo the artist's last change."""
+    undos = getattr(hou, "undos", None)
+    return undos.disabler() if undos is not None else contextlib.nullcontext()
+
+
+_at_work = False
+
+
+def at_work() -> bool:
+    """True while a check or an export runs. Houdini handles clicks while its progress window is up."""
+    return _at_work
+
+
+@contextlib.contextmanager
+def working(name):
+    """Houdini's own progress window for a check or an export. Esc raises progress.Cancelled.
+
+    Everything stays on Houdini's thread, which owns the stage. Without a UI there is nothing to show.
+    """
+    global _at_work
+    _at_work = True
+    try:
+        if not getattr(hou, "isUIAvailable", bool)():
+            yield
+            return
+        with hou.InterruptableOperation("Press Esc to stop", long_operation_name=name, open_interrupt_dialog=True) as op:
+            def show(text, fraction):
+                try:
+                    op.updateLongProgress(fraction, text)
+                except hou.OperationInterrupted:
+                    return True
+                return False
+            with watched(show):
+                yield
+    finally:
+        _at_work = False
+
+
+def stopped(node, action: str, exc: Cancelled) -> str:
+    """Say on the node that it was stopped. The report and the badge keep the last full answer."""
+    from .panel.model import stopped_text
+    text = stopped_text(action, exc.written, formats_for(node), bool(node.parm("check_message") and node.parm("check_message").evalAsString()))
+    if node.parm("status"):  # an older asset answers in the report, which holds the last full answer
+        with _no_undo():
+            _put(node, "status", text)
+    return text
+
+
+def _say(node, text):
+    """Answer in the node's Status line, and leave the report alone. An asset built before it had a
+    Status line answers in the report, as it used to."""
+    _put(node, "status" if node.parm("status") else "report", text)
+
+
 def publish(node, reports, headline=""):
     """Write the report text and the hidden verdict the badge reads."""
+    with _no_undo():
+        _publish(node, reports, headline)
+
+
+def _publish(node, reports, headline):
+    from .findings import group
+    from .panel.model import answer
     text = "\n\n".join(r.render_text() for r in reports) if reports else "No stage to report on."
     if headline:
         text = headline + "\n\n" + text
     _put(node, "report", text)
     worst = max((VERDICT_CODE.get(r.verdict, 0) for r in reports), default=0)
     _put(node, "check_verdict", worst)
-    _put(node, "check_message", next((f"{r.format}: {r.verdict}" for r in reports
-                                      if VERDICT_CODE.get(r.verdict, 0) == worst), ""))
+    # The badge warns with this message, so it says what the checks found and never that an
+    # export went well: some formats can be written while another is held back.
+    message = " ".join(answer(group(reports), reports)) if reports else ""
+    _put(node, "check_message", message)
+    now = datetime.now().strftime("%H:%M")  # the stage can change after this, and Status does not follow it
+    _put(node, "status", f"{headline} {message} ({now})".strip() if reports else headline or text)
     _put(node, "check_enable", 1 if worst else 0)
 
 
@@ -104,7 +177,7 @@ def _refresh_badge(node):
     try:
         node.cook(force=True)
     except hou.OperationFailed:
-        pass  # the badge failing the cook with FIX FIRST is the point
+        pass  # something upstream does not cook; the report already says what the checks found
 
 
 def _out_dir(node) -> str:
@@ -118,23 +191,32 @@ def _out_dir(node) -> str:
 def _publish_error(node, action: str, exc: Exception):
     """Record an unexpected failure loudly on the node so a stale GO verdict never remains."""
     msg = f"Error: {exc}"
-    _put(node, "report", f"{action}: {msg}")
-    _put(node, "check_verdict", VERDICT_CODE["FIX FIRST"])
-    _put(node, "check_message", msg)
-    _put(node, "check_enable", 1)
+    with _no_undo():
+        _put(node, "report", f"{action}: {msg}")
+        _put(node, "check_verdict", VERDICT_CODE["FIX FIRST"])
+        _put(node, "check_message", msg)
+        _put(node, "check_enable", 1)
+        if node.parm("status"):
+            _put(node, "status", f"{action} did not work: {exc}")
     _refresh_badge(node)
 
 
 def on_check(kwargs):
     """The report only. This function never writes a file."""
     from webexport import api
+    if at_work():
+        return
     node = kwargs["node"]
     stage = incoming_stage(node)
     if stage is None:
         publish(node, [], "Check: nothing is connected to the input.")
         return
     try:
-        reports = api.check(stage, formats_for(node))
+        with working("Web Export: Check"):
+            reports = api.check(stage, formats_for(node), jev_on=api.ASK_JEV)
+    except Cancelled as exc:
+        stopped(node, "Check", exc)
+        return
     except Exception as exc:
         _publish_error(node, "Check", exc)
         return
@@ -145,6 +227,8 @@ def on_check(kwargs):
 def on_export(kwargs):
     """Write the folder when nothing blocks, then show the result in the same report."""
     from webexport import api
+    if at_work():
+        return
     node = kwargs["node"]
     stage = incoming_stage(node)
     if stage is None:
@@ -152,7 +236,11 @@ def on_export(kwargs):
         return
     out_dir = _out_dir(node)
     try:
-        results = api.export(stage, formats_for(node), out_dir, web_settings(node))
+        with working("Web Export: Export"):
+            results = api.export(stage, formats_for(node), out_dir, web_settings(node), jev_on=api.ASK_JEV)
+    except Cancelled as exc:
+        stopped(node, "Export", exc)
+        return
     except Exception as exc:
         _publish_error(node, "Export", exc)
         return
@@ -176,15 +264,16 @@ def port_free(port=PORT) -> bool:
 def badge(node):
     """The in-chain Python Script LOP's cook: render the hidden verdict as a node message.
 
-    FIX FIRST raises hou.NodeError, which is how Houdini fails a cook with a clean
-    message, so a blocking export is loud on the asset itself. GO, WITH NOTES raises
-    hou.NodeWarning. GO says nothing. The code lives here, not in the HDA (principle 4).
+    Both FIX FIRST and GO, WITH NOTES raise hou.NodeWarning; GO says nothing. A warning lets the
+    stage through, so what needs fixing stays in the viewport (Joe, 2026-12-23, in place of the
+    error chosen on 2026-11-11). Holding a file back is export's job, not the cook's. The code
+    lives here, not in the HDA (principle 4).
     """
     parent = node.parent()
     code = parent.parm("check_verdict").eval() if parent.parm("check_verdict") else 0
     message = parent.parm("check_message").evalAsString() if parent.parm("check_message") else ""
     if code >= VERDICT_CODE["FIX FIRST"]:
-        raise hou.NodeError(message or "FIX FIRST: this stage would not load, or would look wrong, on the web.")
+        raise hou.NodeWarning(message or "Fix this first: the stage would not load, or would look wrong, on the web.")
     if code == VERDICT_CODE["GO, WITH NOTES"]:
         raise hou.NodeWarning(message or "GO, WITH NOTES: the web export will look different from Karma.")
 
@@ -231,17 +320,26 @@ def on_preview(kwargs):
     server = os.path.join(root, "server", "serve.mjs")
     no_browser = bool(kwargs.get("webexport_no_browser")) or os.environ.get("WEBEXPORT_NO_BROWSER") == "1"
     url = _preview_url_for(node, root)
+    if url == f"http://127.0.0.1:{PORT}/":
+        # The viewer cannot reach this export (it serves only stages/), so opening it would show some
+        # other scene. The page the glTF export wrote can be shown from any folder, without Node.js.
+        page = preview.page_url(_out_dir(node))
+        if page:
+            if not no_browser:
+                webbrowser.open(page)
+            _say(node, f"Preview: {page} shows {_out_dir(node)}.")
+            return
     if not port_free(PORT):
         if not no_browser:
             webbrowser.open(url)
-        _put(node, "report", f"Preview: {url} is already being served.")
+        _say(node, f"Preview: {url} is already being served.")
         return
     if not os.path.exists(server):
-        _put(node, "report", f"Preview: no server at {server}. Set WEBEXPORT_ROOT to the repo.")
+        _say(node, f"Preview: no server at {server}. Set WEBEXPORT_ROOT to the repo.")
         return
     argv = node_and_module_argv()
     if not (shutil.which(argv[0]) or os.path.exists(argv[0])):
-        _put(node, "report", f"Preview: Node.js ({argv[0]}) was not found. Install Node.js 22+ or add it to PATH.")
+        _say(node, f"Preview: Node.js ({argv[0]}) was not found. Install Node.js 22+ or add it to PATH.")
         return
     env = dict(os.environ, PORT=str(PORT))  # serve.mjs reads PORT; WEBEXPORT_PORT only picks it here
     popen_kwargs = dict(
@@ -257,7 +355,7 @@ def on_preview(kwargs):
     subprocess.Popen([argv[0], server], **popen_kwargs)
     if not no_browser:
         webbrowser.open(url)
-    _put(node, "report", f"Preview: started {server} on {url}.")
+    _say(node, f"Preview: started {server} on {url}.")
 
 
 def node_and_module_argv():

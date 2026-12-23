@@ -15,18 +15,41 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `viewer/page/three/`, the parts of three r187 the page imports, copied from npm by `tools/vendor_three.py`.
 - `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
+- **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own, and is no longer in the pane tab menus: docking a Python Panel has crashed Houdini 22.0.508.
+- **Preview from any output folder**, with no Node.js, in your browser: `webexport.preview` serves the export folder to this machine only.
+- **Check and Export show their progress and stop on Esc**, in Houdini's own progress window, from the panel and the node. A stopped Check keeps the last answer. A stopped Export never leaves a format half written.
+- **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
+- `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.
 - `npm run test:houdini`, which tests this checkout in the Houdini on this machine with one command: the Web Export node in all four formats, a Karma scene from Houdini to the three.js page, and the Hydra viewer. `-- --gui` adds a real Houdini window, `-- --hip shot.hip` tests your own scene. The browser tests draw on the graphics card with `GPU=1`, and fail if they fall back to software.
 
 ### Changed
 
 - **Preview** opens the three.js page when glTF is ticked and USD Folder is not.
+- **The node's parameters, in the order you need them.** Check, Export and Preview come first, then a Status line with the answer, the formats and the folder. Page Settings and Full Report start closed. No parameter was renamed, so scenes and scripts keep working.
+- **A failed check no longer empties the viewport.** The node warns where it used to raise an error, and passes the stage through. Export still writes nothing for a format that is held back.
+- The node's warning says what the panel says ("Fix 6 things first. Every format is held back."), not `usd_folder: FIX FIRST`. Preview answers in Status and leaves the report alone.
+- **The exported page sets its title and looks as type on the picture**, with no boxes. The look on screen is underlined. A page with no title of its own shows the stage's name without `.usda`.
+- **Nothing is sent to TypeSafe's Jev unless you ask.** The node and the panel used to send the names of unrecognised shaders and their inputs on every Check and Export when `TYPESAFE_API_KEY` was set.
+- One name for each action in the menu, shelf and panel. **Run Preflight Check...** is now **Check the Installation...**, and the shelf's first tool is **Add Node**.
+- `docs/design-principles.md` has the six rules behind these, each with a test.
+- The TAB menu in `/stage` has one Web Export entry, from the node itself. The shelf file used to add five more to the same submenu, among them a second "Web Export".
 - `@needle-tools/usd` is an optional dependency. `npm ci --omit=optional` installs without any PolyForm Noncommercial package; the Hydra route then does not load.
 - The glTF report counts rect and disk lights and the dome as carried by the page, and says what still differs: no shadow from an area light, one dome, `.hdr`, `.exr`, `.png` or `.jpg` skies only.
 - glTF writes one mesh for all instances of a USD prototype, where it used to write one per instance.
 
 ### Fixed
 
-- **Animation from Houdini was lost without a word in glTF and X3D.** Solaris states no start or end time on its stage, and the writers took that to mean nothing moves. With a Cache LOP set to **Always Cache All Frames** the motion now goes out. Without one, Houdini passes on a single frame, and the report says so and names the fix.
+- The panel keeps no Python reference to a Qt style, and ends every painter: both are ways a panel can crash Houdini. Its look sits on a child widget, because Houdini puts its own style sheet on the root, which made the headline as small as the text.
+- Clicking a prim in the panel now selects it. It called a scene graph method Houdini does not have, so it only copied the path.
+- The panel kept the last node's report on screen after you selected another node, and rewrote every parameter on any edit, which reverted edits made on the node and replaced expressions.
+- **Check** no longer fills the undo history.
+- The shelf's **Check** ran the check twice.
+- **Preview** on an export outside `stages/` opened the viewer on its sample scene. It opens your page when glTF was exported.
+- The panel said "kept" in green wherever a format had no line for a feature, even when that format reported the same missing file under another name. It now says "not reported".
+- The text report cut long lines at 72 characters, sometimes in the middle of a fix. It wraps them.
+- **Animation from Houdini was lost without a word in glTF and X3D.** Solaris states no start or end time on its stage, and the writers took that to mean nothing moves. With a Cache LOP set to **Always Cache All Frames** the motion now goes out. Without one, Houdini passes on a single frame, and every format's report says so and names the fix.
+- USD Folder and USDZ kept every frame of a Houdini animation but stated no start or end, so a player had no range to play. They now state it.
+- Clicking **Panel** while it was open made a second window. It brings the open one to the front.
 - The one-frame warning no longer fires on saved USD layers that hold a single time sample. Only motion a live network leaves out is reported.
 - Check on a large live scene is several times faster: 66 seconds became 8 on a shot of 1,600 meshes. It no longer writes the scene out as text first.
 - X3D put an object at the origin when Houdini gave its position as a time sample.

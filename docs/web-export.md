@@ -16,30 +16,39 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 
 `<prefs>` is `--prefs-dir` if given, else `$HOUDINI_USER_PREF_DIR`, else `Documents/houdini22.0`, the real Documents folder whether OneDrive redirects it or not. On Windows with more than one Python installed, `py -3.12 scripts/install_package.py` names the interpreter.
 
-The package sets `WEBEXPORT_ROOT`, puts `python/` on `PYTHONPATH`, and adds `houdini/` to `HOUDINI_PATH`, so `import webexport` works and Houdini 22 automatically discovers the HDA, the **Web Export** top-level main menu (`houdini/MainMenuCommon.xml`), the **Web Export** custom shelf (`houdini/toolbar/webexport.shelf`), and the **Web Export** Python Panel (`houdini/python_panels/webexport.pypanel`). The HDA is committed in the repo; you do not build it to use it.
+| `houdini/toolbar/webexport.shelf` | The **Web Export** shelf, five Solaris tools |
 
 ## Main Menu, Custom Shelf and Python Panel (Houdini 22)
 
-- **Web Export main menu (`Web Export`):** Appears directly in Houdini 22's top menu bar (before **Help**) with one-click access to **Add Web Export LOP**, **Open Report Panel**, **Check Stage**, **Export Web Formats**, **Preview in Browser**, and **Run Preflight Check...**.
-- **Web Export shelf (`Web Export`):** Enable it from any Shelf Set's `+` menu. It adds five Solaris tools: **Add Web Export** (creates and wires `mythandlogic::web_export::1.0` below the selected or display LOP), **Report Panel**, **Check Stage**, **Export Web**, and **Preview Viewer**.
-- **Web Export Python Panel (`Web Export`):** Open it from the main menu, from the shelf's **Report Panel** button, from any pane tab's `+ -> New Pane Tab Type -> Web Export`, or from the Python Panel toolbar dropdown. It renders side-by-side loss report cards and a feature comparison matrix across **USD Folder**, **glTF**, **X3D**, and **USDZ**, syncs bidirectionally with a selected Web Export LOP (or inspects any Solaris LOP read-only), and lets you double-click any USD prim path in the findings tree to select it in the Scene Graph.
+- **Main menu (`Web Export`, before Help):** **Add Web Export Node**, **Open the Panel**, **Check**, **Export**, **Preview**, **Show the Shelf** and **Check the Installation...**.
+- **Shelf (`Web Export`):** choose **Show the Shelf** in the menu once and it stays in your shelf set. Five tools: **Add Node** adds the node below the selected or display LOP, **Panel** opens the panel, and **Check**, **Export** and **Preview** do what the panel's buttons do, in the panel.
+- **Python Panel (`Web Export`):** opens in a window of its own, from the shelf or the **Web Export** menu. It isn't in the pane tab menus, because adding a Python Panel tab, of any kind, to a docked pane has crashed Houdini 22.0.508. It follows the node you select in `/stage`.
+  - Each row is one thing in the scene, with a mark per format: a full circle stops the export, a half circle looks different, a ring is handled, a dash is not reported.
+  - Click a prim to select it in the scene graph. Click a file to copy its path.
+  - The format names above the marks turn formats on and off, and write the node's toggles.
+  - **Preview** opens the page the glTF export wrote, from any output folder and without Node.js. It opens in your browser: a web view inside the panel hung Houdini 22.0.508 when it was tried. With no glTF export it opens the USD viewer in a browser, as the node does.
+  - **More** has the full text report and the JSON, to copy.
+- **A heavy shot:** Houdini shows its progress window while Check or Export runs, from the panel or the node. **Esc stops it.** A stopped Check keeps the last answer. A stopped Export finishes the format it is writing, then says which formats were written. The first step, reading the stage, is one long call into USD, so Esc waits for it.
 
 ## Add the node
 
 01. In `/stage`, press Tab and choose **Web Export** under **File IO/Export**.
 02. Wire the last stage of the network into its one input. The asset requires one input, so an unwired node shows an error.
 03. Set **Output Folder**. The default is `$HIP/web_export`.
-04. **Formats** has four live toggles: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, lights and shader inputs the format has no slot for, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
+04. Four toggles choose the formats: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, lights and shader inputs the format has no slot for, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
 
-| Setting | Effect in the viewer |
+The line under the three buttons has the answer and the time it was given. **Page Settings** and **Full Report** start closed.
+
+| Page Settings | Effect on the page |
 |---|---|
-| **Title** | The page title. Blank uses the stage file name. |
+| **Title** | The page title. Blank uses the stage file name, without its extension on the three.js page. |
 | **Camera** | A camera prim path. Blank uses the stage's first camera. |
-| **HUD Variant Sets** | Spaces or commas separate set names. Blank gives every set buttons. |
-| **Show Proxy** | Starts with proxy prims visible. |
 | **Background Blur** | Blur of the environment background, default 0.35. |
-| **Exposure Offset** | Exposure change in stops, default 0.0. |
-| **Show HUD** | Shows the variant and camera HUD, on by default. |
+| **Exposure** | Exposure change in stops, default 0.0. |
+| **Show Title and Look Buttons** | On by default. Off leaves the picture alone. |
+| **Only These Variant Sets** | Off: every variant set gets look buttons. On: only the sets in **Look Buttons For**. |
+| **Look Buttons For** | Variant set names, with spaces or commas between. |
+| **Show Proxy Geometry** | Starts the USD viewer with proxy prims visible. |
 
 The seven settings travel as `/WebSettings` attributes in the export, so the viewer reads them from the stage.
 
@@ -53,7 +62,7 @@ The seven settings travel as `/WebSettings` attributes in the export, so the vie
 
 Set `WEBEXPORT_NO_BROWSER=1` in the environment to start the server without opening a browser, and `WEBEXPORT_PORT` to use a port other than 5180 (useful when another session already holds it).
 
-**The badge on the node repeats the verdict.** The asset contains an in-chain Python Script LOP that reads the hidden verdict. **FIX FIRST** raises an error on the node, **GO, WITH NOTES** raises a warning, and **GO** says nothing. Because the badge sits in the cook chain, a FIX FIRST verdict also fails the asset's cook. That is deliberate: a stage that cannot go to the web should not pass silently to the next node.
+**The badge on the node repeats the verdict.** The asset contains an in-chain Python Script LOP that reads the hidden verdict. **FIX FIRST** and **GO, WITH NOTES** both raise a warning with what the checks found, and **GO** says nothing. The stage always passes through, so what needs fixing stays in the viewport. Export is what holds a file back.
 
 ## Read the report
 
@@ -77,7 +86,7 @@ GO             Nothing found that stops it. Open it in the viewer.
 
 Each finding names the feature, the count and up to three examples, then what it becomes and the fix where there is one. The profile starts from the web census findings and uses the same words, so [census.md](census.md) is the reference for the common `x` fixes.
 
-**The verdict is code's, not a model's.** USD supplies the facts, the census rules decide the verdict, and Jev only judges whether an unrecognised shader node is portable MaterialX. Without a key, or if Jev fails, those nodes are marked for your eyes and the report still runs.
+**The verdict is code's, not a model's.** USD supplies the facts, the census rules decide the verdict, and Jev only judges whether an unrecognised shader node is portable MaterialX. In the node and the panel Jev is off until you tick **More > Ask Jev about unknown shaders** in the panel, which covers the panel's own Check and Export. It is sent shader type names and input names, never files, paths or values. Without it, without a key, or if Jev fails, those nodes are marked for your eyes and the report still runs.
 
 What usually blocks:
 
@@ -120,11 +129,13 @@ On hython 22.0.400, 22.0.466 and 22.0.504, with `fixtures/stage/shot.usda`, Chec
 |---|---|
 | `houdini/otls/web_export.hda` | The asset, `mythandlogic::web_export::1.0` |
 | `houdini/MainMenuCommon.xml` | The Houdini 22 top-level **Web Export** menu |
-| `houdini/toolbar/webexport.shelf` | The Houdini 22 **Web Export** custom shelf (5 Solaris tools) |
+| `houdini/toolbar/webexport.shelf` | The **Web Export** shelf, five Solaris tools |
 | `houdini/scripts/python/webexport_shelf.py` | Thin Python callbacks for the main menu and custom shelf |
 | `houdini/python_panels/webexport.pypanel` | The Houdini 22 **Web Export** Python Panel interface definition |
-| `houdini/config/Icons/webexport.svg` | Custom house-mark SVG icon for the HDA, shelf, and Python Panel |
-| `python/webexport/panel/` | PySide6 side-by-side loss report panel (`widget.py`) and pure-Python view-model (`model.py`) |
+| `houdini/config/Icons/webexport*.svg` | Icons for the node, the panel and the shelf tools |
+| `python/webexport/panel/` | The panel: `widget.py` is PySide6, `model.py` holds its words and rules |
+| `python/webexport/findings.py` | Groups the per-format reports into one finding per problem |
+| `python/webexport/preview.py` | Serves one export folder on this machine for **Preview** |
 | `python/webexport/hou_node.py` | The three button callbacks and the badge |
 | `python/webexport/` | The pure `pxr` core: report, inventory, profiles and writers |
 | `scripts/build_hda.py` | The source of truth for the node; rebuilds the HDA |

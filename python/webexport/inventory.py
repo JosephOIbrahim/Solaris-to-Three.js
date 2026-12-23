@@ -24,6 +24,8 @@ from typing import Literal
 
 from pxr import Ar, Sdf, Tf, Usd, UsdGeom, UsdLux, UsdShade, UsdVol
 
+from .progress import tick
+
 __all__ = [
     "Inventory", "MeshFact", "InstancerFact", "MaterialFact", "LightFact", "CameraFact",
     "VariantFact", "CompositionFact", "TextureFact", "StageFacts",
@@ -466,6 +468,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
     assets_by_prim, textures, material_prims, arcs_seen = {}, {}, [], set()
 
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         prims += 1
         path = str(prim.GetPath())
         t = prim.GetTypeName()
@@ -621,6 +624,7 @@ def animated_attributes(stage: Usd.Stage) -> list[str]:
     """
     found, seen = [], set()
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         path = str(prim.GetPath())
         if path not in seen and _animated_attribute(prim):
             seen.add(path)
@@ -631,6 +635,7 @@ def animated_attributes(stage: Usd.Stage) -> list[str]:
 def _transform_samples(stage: Usd.Stage):
     """(prim, [samples per xformOp that has any]) for each prim with a sampled transform of its own."""
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         if prim.IsA(UsdGeom.Xformable):
             ops = [op.GetTimeSamples() for op in UsdGeom.Xformable(prim).GetOrderedXformOps()]
             ops = [times for times in ops if times]
@@ -679,6 +684,7 @@ def one_frame_only(stage: Usd.Stage) -> list[str]:
             single.add(str(prim.GetPath()))
     found = []
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         if not (prim.IsA(UsdGeom.Mesh) or prim.IsA(UsdGeom.PointInstancer)):
             continue
         points = prim.GetAttribute("points" if prim.IsA(UsdGeom.Mesh) else "positions")
@@ -724,6 +730,7 @@ def xform_animated(stage: Usd.Stage) -> list[str]:
         return []
     found, seen = [], set()
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         if not (prim.IsA(UsdGeom.Mesh) or prim.IsA(UsdGeom.PointInstancer)):
             continue
         path = str(prim.GetPath())
@@ -748,6 +755,7 @@ def scale_animated(stage: Usd.Stage) -> list[str]:
         return []
     found, seen = [], set()
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         if not prim.IsA(UsdGeom.Xformable):
             continue
         path = str(prim.GetPath())
