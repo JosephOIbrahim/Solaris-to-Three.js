@@ -73,9 +73,12 @@ _PLACES = {"scaleS": 1, "scaleT": 1, "offsetS": 0, "offsetT": 0, "angle": 0}
 _CHANNELS = {"resultRGB": "rgb", "resultR": "r", "resultG": "g", "resultB": "b", "resultA": "a", "resultN": "rgb",
              "rgb": "rgb", "r": "r", "g": "g", "b": "b", "a": "a"}
 _DIRECTX = 1
+_MOST_TILES = 10  # enough for an average
 _TILES = re.compile(r"<(udim|u|v)>|_MAPID_", re.IGNORECASE)
 
-_RANDOM = re.compile(r"r[A-Z]|.*[sS]eed")  # rAngleMax and the like
+_RANDOM = re.compile(r"r[A-Z]|.*[sS]eed|(source|varName|probability|scaleNormalizedPrimvar|enableRScaleT)$")
+_NO_MOVE = {"calcRadius", "enableJacobianFilter", "jacobianRadiusMult", "__rfk_inDisplacement", "verbosity",
+            "center"}  # filtering and logging; and a pivot, which does nothing until something turns or scales
 
 _AMOUNTS = {  # lobe -> what turns it on
     "diffuse": ("diffuseGain",), "specular": ("specularFaceColor", "specularEdgeColor"),
@@ -127,7 +130,7 @@ class _Reader:
     def __init__(self, shader, defaults: dict, tc: Usd.TimeCode):
         self.shader, self.defaults, self.tc = shader, defaults, tc
         self.asides: list[str] = []    # what the last image() loses on the way
-        self.file: Path | None = None  # the file the last image() found, usable or not
+        self.files: list[Path] = []    # the files the last image() found, usable or not
         self.placed: set[str] = set()  # inputs whose pattern was put in the file, or said to be lost
 
     def __call__(self, name: str):
@@ -158,7 +161,7 @@ class _Reader:
         """(the image an input is wired to, why it cannot be used)."""
         nodes = self.driver(name)
         self.placed.add(name)
-        self.asides, self.file = [], None
+        self.asides, self.files = [], []
         if not nodes:
             return None, ""
         outputs = [a.GetName().rpartition(":")[2] for a in self.shader.GetInput(name).GetValueProducingAttributes()]
@@ -190,6 +193,9 @@ class _Reader:
         if not text:
             return None, f"from a {kind} with no file"
         if _TILES.search(text):
+            for spec in source.GetAttr().GetPropertyStack(self.tc)[:1] if "<UDIM>" in text else ():
+                self.files = [Path(tile) for tile, _ in UsdShade.UdimUtils.ResolveUdimTilePaths(text, spec.layer)
+                              if Path(tile).suffix.lower() in IMAGE_TYPES][:_MOST_TILES]
             return None, "from UDIM tiles"
         suffix = "." + text.rpartition(".")[2].lower()
         if suffix not in IMAGE_TYPES:
@@ -197,7 +203,7 @@ class _Reader:
         path = resolve_asset(source.GetAttr(), value, self.tc) if hasattr(value, "path") else None
         if path is None or not path.is_file():
             return None, "from a texture that was not found"
-        self.file = path
+        self.files = [path]
         return path, ""
 
     def _settings(self, node, kind: str, outputs):
@@ -230,7 +236,7 @@ class _Reader:
             return None, "from a texture that is moved or tiled"
         if self.changed(node, "invertS", 0) or self.changed(node, "invertT", 1):
             return None, "from a texture placed back to front or upside down"
-        known = {"enableTransforms", "invertS", "invertT", "name_uvSet", *_PLACES}
+        known = {"enableTransforms", "invertS", "invertT", "name_uvSet", *_PLACES, *_NO_MOVE}
         random = self.changed(node, "randomize", 0)  # the switch for rAngleMax, the seeds and the rest
         warp = node.GetInput("warp")
         if not (warp and (warp.HasConnectedSource() or self.changed(node, "warp", 0))):
@@ -248,9 +254,9 @@ class _Reader:
     def flat(self, name: str) -> tuple[tuple | None, str]:
         """(one colour for an image that cannot go in, where it came from), after image(name) said why.
         None is the value the input has without its wire: the artist's own, or RenderMan's default."""
-        colour = images.average(self.file) if self.file else None
-        if colour:
-            return colour, "its average colour is used"
+        colours = [c for c in map(images.average, self.files) if c]
+        if colours:
+            return tuple(sum(c) / len(colours) for c in zip(*colours)), "its average colour is used"
         authored = attr_value(self.shader.GetInput(name).GetAttr(), self.tc) is not None
         plain = " so it is flat grey" if _grey(self(name)) and max(self(name)) < 0.95 else ""
         return None, ("the flat value under it is used" if authored else "RenderMan's default is used") + ("," + plain if plain else "")

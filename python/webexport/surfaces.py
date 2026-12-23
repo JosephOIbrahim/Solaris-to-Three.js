@@ -281,8 +281,11 @@ def read_look(material, tc: Usd.TimeCode = Usd.TimeCode.Default(), fmt: str = "g
 
 def _automatic(material, look: Surface) -> bool:
     """True for the UsdPreviewSurface Houdini puts on a RenderMan material by itself. It goes by the name
-    Houdini gives it, and by there being no look in it: a colour or an image means someone worked on it."""
-    return (surface_shader(material).GetPrim().GetName() == "surf_preview" and not look.maps
+    Houdini gives it, the RenderMan node's own with "_preview" after it, and by there being no look in it:
+    a colour or an image means someone worked on it."""
+    from .renderman import renderman_shader
+    theirs = renderman_shader(material)
+    return (surface_shader(material).GetPrim().GetName() == f"{theirs.GetPrim().GetName()}_preview" and not look.maps
             and max(look.base) - min(look.base) < 1e-4 and not look.metal and not max(look.emissive))
 
 

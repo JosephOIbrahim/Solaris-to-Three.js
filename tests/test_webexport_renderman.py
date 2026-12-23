@@ -286,13 +286,17 @@ class RenderManTest(unittest.TestCase):
     def test_manifold_settings(self):
         for words, manifold in (("moved or tiled", {"scaleS": 2.0}), ("moved or tiled", {"angle": 90.0}),
                                 ("back to front", {"invertS": 1}), ("upside down", {"invertT": 0}),
-                                ("placed by randomize", {"randomize": 1}), ("placed by warp", {"warp": 0.5}),
+                                ("placed by randomize", {"randomize": 1}),
+                                ("moved or tiled", {"center": (0.5, 0.5, 0.0), "angle": 45.0}), ("placed by warp", {"warp": 0.5}),
                                 ("placed by primvarS", {"primvarS": "u"})):
             with self.subTest(**manifold):
                 material, _, said = self.pattern(manifold=manifold)
                 self.assertNotIn("baseColorTexture", material["pbrMetallicRoughness"])
                 self.assertIn(words, said)
-        for manifold in ({}, {"randomize": 0, "rAngleMax": 90.0, "seed": 7}, {"warpAmount": 0.5}, {"scaleS": 1.0, "invertT": 1, "name_uvSet": ""}, {"enableTransforms": 0, "scaleS": 4.0, "angle": 90.0}):
+        for manifold in ({}, {"randomize": 0, "rAngleMax": 90.0, "seed": 7, "source": 1, "varName": "id", "probability": 0.5,
+                              "scaleNormalizedPrimvar": 1, "enableRScaleT": 1},
+                         {"calcRadius": 1, "jacobianRadiusMult": 2.0, "verbosity": 1, "center": (0.5, 0.5, 0.0)},
+                         {"enableTransforms": 0, "center": (0.5, 0.5, 0.0), "angle": 45.0}, {"warpAmount": 0.5}, {"scaleS": 1.0, "invertT": 1, "name_uvSet": ""}, {"enableTransforms": 0, "scaleS": 4.0, "angle": 90.0}):
             with self.subTest(**manifold):  # RenderMan ignores transforms that are switched off
                 self.assertIn("baseColorTexture", self.pattern(manifold=manifold)[0]["pbrMetallicRoughness"])
 
@@ -306,6 +310,13 @@ class RenderManTest(unittest.TestCase):
             view = self.gltf["bufferViews"][accessor["bufferView"]]
             self.assertAlmostEqual(struct.unpack_from("<f", raw, at + view.get("byteOffset", 0) + accessor.get("byteOffset", 0))[0], want, 5)
 
+    def test_udim_tiles_give_their_average(self):
+        for tile in (1001, 1002):
+            png(self.root / f"wood.{tile}.png")
+        material, _, said = self.pattern(filename=str(self.root / "wood.<UDIM>.png"))
+        self.assertAlmostEqual(material["pbrMetallicRoughness"]["baseColorFactor"][1], 0.2159, 3)
+        self.assertIn("UDIM tiles (its average colour is used)", said)
+
     def test_a_uv_set_the_mesh_does_not_have(self):
         for name, missing in (("uv9", True), ("st2", False), ("", False)):
             with self.subTest(name=name):
@@ -318,10 +329,10 @@ class RenderManTest(unittest.TestCase):
         noise = [("diffuseColor", "PxrFractal", "resultRGB", {})]
         grey, orange = (0.8, 0.8, 0.8), (0.8, 0.4, 0.1)
         for wires, colour, name, want, words in (
-                (moved, grey, "surf_preview", (1.0, 0.2159, 0.0513), "its average colour is used"),
-                (noise, grey, "surf_preview", (0.18, 0.18, 0.18), "RenderMan's default is used, so it is flat grey"),
-                (noise, orange, "surf_preview", orange, "one flat colour with no texture"),
-                (noise, grey, "my_preview", grey, "one flat colour with no texture")):
+                (moved, grey, "pxr_preview", (1.0, 0.2159, 0.0513), "its average colour is used"),
+                (noise, grey, "pxr_preview", (0.18, 0.18, 0.18), "RenderMan's default is used, so it is flat grey"),
+                (noise, orange, "pxr_preview", orange, "one flat colour with no texture"),
+                (noise, grey, "surf_preview", grey, "one flat colour with no texture")):
             with self.subTest(name=name, words=words):
                 stage = self.stage(wires=wires, stand_in=False)
                 preview = UsdShade.Shader.Define(stage, f"/s/m/{name}")

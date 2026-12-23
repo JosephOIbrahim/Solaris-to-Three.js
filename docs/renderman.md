@@ -10,7 +10,7 @@ It is a translation, not a match. Compare it with your render before you publish
 |---|---|
 | A RenderMan surface this page reads | The translation |
 | The same, with a pattern on its main colour or roughness that no `.glb` can hold, and a stand-in | The stand-in. The report names the pattern |
-| The same, with no stand-in, or only the plain grey `surf_preview` Houdini adds by itself | The translation. In place of the pattern, its image's average colour, or else the flat value under the wire. The report says which, and says when that is flat grey |
+| The same, with no stand-in, or only the plain grey preview Houdini adds by itself, such as `pxrsurface1_preview` | The translation. In place of the pattern, its image's average colour, UDIM tiles included, or else the flat value under the wire. The report says which, and says when that is flat grey |
 | Any other renderer surface, Lama included, and a stand-in | The stand-in |
 
 A stand-in is the UsdPreviewSurface or MaterialX surface beside the RenderMan one. USD Folder, USDZ and X3D always use it.

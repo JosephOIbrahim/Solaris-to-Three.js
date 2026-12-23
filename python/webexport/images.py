@@ -7,6 +7,7 @@ reports it.
 """
 from __future__ import annotations
 
+import functools
 import struct
 import zlib
 from pathlib import Path
@@ -111,12 +112,19 @@ def read_channel(path: Path, channel: str) -> tuple[int, int, bytes]:
 
 
 def average(path: Path) -> tuple[float, float, float] | None:
-    """The mean colour of an sRGB image, in linear light. None when it cannot be decoded here."""
-    if not can_decode(path):
+    """The mean colour of an sRGB image, in linear light. None when it cannot be decoded here, or when
+    it is so big that decoding it without Pillow would hold Houdini up."""
+    if not can_decode(path) or (_pil is None and _header(path)[0] * _header(path)[1] > 1 << 20):
         return None
+    return _average(str(path), Path(path).stat().st_mtime_ns)
+
+
+@functools.lru_cache(maxsize=256)  # the report and the writer both ask
+def _average(path: str, _changed: int):
     try:
         if _pil is not None:
             with _pil.open(path) as image:
+                image.draft("RGB", (256, 256))
                 planes = image.convert("RGB")
                 planes.thumbnail((256, 256))
                 counts = planes.histogram()
