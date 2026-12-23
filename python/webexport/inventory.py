@@ -650,21 +650,40 @@ def time_range(stage: Usd.Stage) -> tuple[float, float] | None:
     return (float(min(times)), float(max(times))) if times and max(times) > min(times) else None
 
 
+ONE_FRAME = "webexportOneFrame"  # on the session layer of api's flattened copy, which is never exported
+
+
+def _live_single_sample(attr) -> bool:
+    """One time sample, authored in a layer held in memory: the frame a LOP cooked just now.
+
+    A saved layer can hold a lone sample too, for something that never moves. That is not lost motion.
+    """
+    return attr.GetNumTimeSamples() == 1 and any(
+        spec.layer.anonymous and spec.layer.GetNumTimeSamplesForPath(spec.path) for spec in attr.GetPropertyStack())
+
+
 def one_frame_only(stage: Usd.Stage) -> list[str]:
-    """Meshes and instancers whose transform or points hold exactly one time sample.
+    """Meshes and instancers whose transform or points a live LOP network gave exactly one time sample.
 
     That is how a LOP network that changes over time looks from outside: Solaris cooks the frame
     it is on, and authors that frame as the only sample. A still network authors no sample at all.
+    A flattened copy no longer knows which layer a sample came from, so it carries the answer (ONE_FRAME).
     """
-    single = {str(prim.GetPath()) for prim, ops in _transform_samples(stage) if max(map(len, ops)) == 1}
+    carried = stage.GetSessionLayer().customLayerData.get(ONE_FRAME) if stage.GetSessionLayer() else None
+    if carried is not None:
+        return list(carried)
+    single = set()
+    for prim, ops in _transform_samples(stage):
+        if max(map(len, ops)) == 1 and any(_live_single_sample(op.GetAttr())
+                                           for op in UsdGeom.Xformable(prim).GetOrderedXformOps()):
+            single.add(str(prim.GetPath()))
     found = []
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
         if not (prim.IsA(UsdGeom.Mesh) or prim.IsA(UsdGeom.PointInstancer)):
             continue
-        path = prim.GetPath()
         points = prim.GetAttribute("points" if prim.IsA(UsdGeom.Mesh) else "positions")
-        if points.GetNumTimeSamples() == 1 or any(str(p) in single for p in path.GetPrefixes()):
-            found.append(str(path))
+        if _live_single_sample(points) or any(str(p) in single for p in prim.GetPath().GetPrefixes()):
+            found.append(str(prim.GetPath()))
     return found
 
 

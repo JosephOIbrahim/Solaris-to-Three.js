@@ -30,9 +30,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from pxr import Usd, UsdUtils
+from pxr import Usd, UsdUtils, Vt
 
-from .inventory import _norm, gather, inside
+from .inventory import ONE_FRAME, _norm, gather, inside, one_frame_only
 from .profiles.gltf import GltfProfile
 from .profiles.usd_folder import UsdFolderProfile
 from .profiles.usdz import UsdzProfile
@@ -96,6 +96,7 @@ def _materialized(stage: Usd.Stage) -> Iterator[Usd.Stage]:
             live.RemovePrim(HOUDINI_LAYER_INFO)
         _state_range(live)
         live.GetRootLayer().Save()
+        live.GetSessionLayer().customLayerData = {ONE_FRAME: Vt.StringArray(one_frame_only(stage))}
         yield live
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
