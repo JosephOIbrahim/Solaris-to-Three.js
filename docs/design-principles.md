@@ -48,5 +48,5 @@ A format that said nothing about a problem has not said "kept". An answer has a 
 
 ## Where they pull apart
 
-- **4 against 6, on the page.** Should a visitor be told that the page differs from the render? The page is clean today. Open question.
+- **4 against 6, on the page.** The page is the finished piece, so it does not say that it differs from the render. The panel tells the artist, who tells the client. Decided on 2026-12-23.
 - **3 against 4, on the node.** An error is the loudest answer, but it empties the viewport and hides the stage that needs fixing. The node warns, and the picture stays. Decided on 2026-12-23.
