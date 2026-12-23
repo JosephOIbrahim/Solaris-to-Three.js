@@ -23,7 +23,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Changed
 
 - **Preview** opens the three.js page when glTF is ticked and USD Folder is not.
-- **The node's parameters, in the order you need them.** Check, Export and Preview come first, then a Status line with the answer, the formats and the folder. Page Settings and Full Report start closed. No parameter was renamed, so scenes and scripts keep working. The asset must be rebuilt with `scripts/build_hda.py`.
+- **The node's parameters, in the order you need them.** Check, Export and Preview come first, then a Status line with the answer, the formats and the folder. Page Settings and Full Report start closed. No parameter was renamed, so scenes and scripts keep working.
 - **A failed check no longer empties the viewport.** The node warns where it used to raise an error, and passes the stage through. Export still writes nothing for a format that is held back.
 - The node's warning says what the panel says ("Fix 6 things first. Every format is held back."), not `usd_folder: FIX FIRST`. Preview answers in Status and leaves the report alone.
 - **The exported page sets its title and looks as type on the picture**, with no boxes. The look on screen is underlined. A page with no title of its own shows the stage's name without `.usda`.

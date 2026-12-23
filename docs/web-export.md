@@ -36,7 +36,7 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 03. Set **Output Folder**. The default is `$HIP/web_export`.
 04. Four toggles choose the formats: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, lights and shader inputs the format has no slot for, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
 
-**Status**, under the three buttons, has the answer and the time it was given. **Page Settings** and **Full Report** start closed.
+The line under the three buttons has the answer and the time it was given. **Page Settings** and **Full Report** start closed.
 
 | Page Settings | Effect on the page |
 |---|---|
