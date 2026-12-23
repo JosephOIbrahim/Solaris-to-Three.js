@@ -248,13 +248,15 @@ def triangulate_corners(counts, indices, reverse: bool = False,
     if points is not None:
         points = [(p[0], p[1], p[2]) for p in points]
     n_points = len(points) if points is not None else 0
+    indices = [int(i) for i in indices]
+    sound = bool(indices) and min(indices) >= 0 and max(indices) < n_points  # asked once, not at every face
     for face, count in enumerate(counts):
         if count == 3:
             triples = ((0, 1, 2),)
         elif count > 3 and points is not None:
             corners = indices[cursor:cursor + count]
             triples = (_face_triangles([points[i] for i in corners])
-                       if all(0 <= i < n_points for i in corners)
+                       if sound or all(0 <= i < n_points for i in corners)
                        else [(0, i, i + 1) for i in range(1, count - 1)])
         else:
             triples = [(0, i, i + 1) for i in range(1, count - 1)]
@@ -263,7 +265,7 @@ def triangulate_corners(counts, indices, reverse: bool = False,
                 b, c = c, b
             a, b, c = cursor + a, cursor + b, cursor + c
             tri_corners += (a, b, c)
-            tri_points += (int(indices[a]), int(indices[b]), int(indices[c]))
+            tri_points += (indices[a], indices[b], indices[c])
             tri_faces += (face, face, face)
         cursor += count
     return tri_points, tri_corners, tri_faces

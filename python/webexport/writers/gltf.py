@@ -19,6 +19,7 @@ and ExportResult.validated both use it. What was drawn and what was written are 
 from __future__ import annotations
 
 import array
+import itertools
 import json
 import math
 import shutil
@@ -91,8 +92,7 @@ class _Glb:
         if gtype == "SCALAR":
             arr.extend(values)
         else:
-            for v in values:
-                arr.extend(v)
+            arr.extend(itertools.chain.from_iterable(values))
         if sys.byteorder != "little":
             arr.byteswap()
         data = arr.tobytes()
@@ -104,8 +104,9 @@ class _Glb:
                 accessor["min"], accessor["max"] = [cast(min(values))], [cast(max(values))]
             else:
                 arity = ARITY[gtype]
-                accessor["min"] = [cast(min(v[i] for v in values)) for i in range(arity)]
-                accessor["max"] = [cast(max(v[i] for v in values)) for i in range(arity)]
+                columns = [[v[i] for v in values] for i in range(arity)]
+                accessor["min"] = [cast(min(column)) for column in columns]
+                accessor["max"] = [cast(max(column)) for column in columns]
         self.doc["accessors"].append(accessor)
         return len(self.doc["accessors"]) - 1
 
@@ -384,14 +385,28 @@ def _animated(prim, span) -> bool:
     return any(not _same(probes[0], p) for p in probes[1:])
 
 
+def _each_once(convert, resolved):
+    """convert(index) for every corner, worked out once per value: a value is shared by about six corners."""
+    known: dict = {}
+    out = []
+    for idx in resolved:
+        value = known.get(idx)
+        if value is None:
+            value = known[idx] = convert(idx)
+        out.append(value)
+    return out
+
+
 def expand_vertices(points, normals, uvs, indices):
-    """Make POSITION, NORMAL and TEXCOORD_0 parallel arrays, indexed by the same indices."""
+    """Make POSITION, NORMAL and TEXCOORD_0 parallel arrays, indexed by the same indices.
+
+    A normal and a UV are tuples, so a corner's key needs no copy of them.
+    """
     seen = {}
     positions, out_normals, out_uvs, out_indices = [], [], [], []
-    for corner, point_index in enumerate(indices):
-        normal = normals[corner] if normals else None
-        uv = uvs[corner] if uvs else None
-        key = (point_index, tuple(normal) if normal else None, tuple(uv) if uv else None)
+    nothing = itertools.repeat(None)
+    for point_index, normal, uv in zip(indices, normals or nothing, uvs or nothing):
+        key = (point_index, normal, uv)
         vertex = seen.get(key)
         if vertex is None:
             vertex = len(positions)
@@ -399,9 +414,9 @@ def expand_vertices(points, normals, uvs, indices):
             p = points[point_index]
             positions.append([float(p[0]), float(p[1]), float(p[2])])
             if normal is not None:
-                out_normals.append(list(normal))
+                out_normals.append(normal)
             if uv is not None:
-                out_uvs.append(list(uv))
+                out_uvs.append(uv)
         out_indices.append(vertex)
     return positions, out_normals, out_uvs, out_indices
 
@@ -452,14 +467,13 @@ def _uvs(prim, tri_points: list[int], tri_corners: list[int], tri_faces: list[in
         interp, len(values), pv_indices, tri_points, tri_corners, tri_faces, point_count
     )
     val_count = len(values)
-    out = []
-    for idx in resolved:
-        if 0 <= idx < val_count:
-            v = values[idx]
-            out.append([float(v[0]), 1.0 - float(v[1])])
-        else:
-            out.append([0.0, 0.0])
-    return out
+
+    def one(idx):
+        if not 0 <= idx < val_count:
+            return (0.0, 0.0)
+        v = values[idx]
+        return (float(v[0]), 1.0 - float(v[1]))
+    return _each_once(one, resolved)
 
 
 def _normals(local, indices):
@@ -468,7 +482,7 @@ def _normals(local, indices):
         a, b, c = (local[indices[i + k]] for k in range(3))
         cross = (b - a).GetCross(c - a)
         n = cross.GetNormalized() if cross.GetLength() else Gf.Vec3d(0, 1, 0)
-        out += [[float(n[0]), float(n[1]), float(n[2])]] * 3
+        out += [(float(n[0]), float(n[1]), float(n[2]))] * 3
     return out
 
 
@@ -504,22 +518,20 @@ def _read_normals(mesh: UsdGeom.Mesh, local, tri_points: list[int], tri_corners:
     )
     val_count = len(values)
     sign = -1.0 if flip else 1.0
-    out = []
-    for idx in resolved:
-        if 0 <= idx < val_count:
-            v = values[idx]
-            vec = Gf.Vec3d(float(v[0]), float(v[1]), float(v[2]))
-            if normal_xform is not None:
-                vec = normal_xform.TransformDir(vec)
-            length = vec.GetLength()
-            if length > 1e-12:
-                vec = (vec / length) * sign
-                out.append([float(vec[0]), float(vec[1]), float(vec[2])])
-            else:
-                out.append([0.0, 1.0, 0.0])
-        else:
-            out.append([0.0, 1.0, 0.0])
-    return out
+
+    def one(idx):
+        if not 0 <= idx < val_count:
+            return (0.0, 1.0, 0.0)
+        v = values[idx]
+        vec = Gf.Vec3d(float(v[0]), float(v[1]), float(v[2]))
+        if normal_xform is not None:
+            vec = normal_xform.TransformDir(vec)
+        length = vec.GetLength()
+        if length <= 1e-12:
+            return (0.0, 1.0, 0.0)
+        vec = (vec / length) * sign
+        return (float(vec[0]), float(vec[1]), float(vec[2]))
+    return _each_once(one, resolved)
 
 
 def _inside_out(points, normals, tri_points, probes: int = 400) -> bool:
