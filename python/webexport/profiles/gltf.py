@@ -19,7 +19,7 @@ translation, and the writer's structural validation catches its own mistakes.
 """
 from __future__ import annotations
 
-from ..inventory import Inventory, animated_attributes, xform_animated
+from ..inventory import Inventory, animated_attributes, one_frame_only, xform_animated
 from ..lights import AREA, DOMES, PUNCTUAL, read_light, sky_image
 from ..meshes import stage_time_code
 from ..report import LossItem
@@ -100,6 +100,11 @@ class GltfProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
+        frozen = one_frame_only(self.stage) if self.stage is not None else []
+        if frozen:
+            items.append(_item("changes", "one_frame", frozen,
+                               "one frame only, the one Houdini is on",
+                               "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export"))
         return items
 
     def _lights(self) -> list[LossItem]:

@@ -374,14 +374,11 @@ def _node_fields(trs: dict) -> dict:
     return fields
 
 
-def _animated(prim) -> bool:
-    """True when the prim's local-to-world differs across the stage's time range."""
-    stage = prim.GetStage()
-    if not stage.HasAuthoredTimeCodeRange():
+def _animated(prim, span) -> bool:
+    """True when the prim's local-to-world differs across span, the inventory's time range."""
+    if span is None or span[1] <= span[0]:
         return False
-    start, end = stage.GetStartTimeCode(), stage.GetEndTimeCode()
-    if end <= start:
-        return False
+    start, end = span
     probes = [_trs(prim, start + (end - start) * f) for f in (0.0, 0.25, 0.5, 0.75, 1.0)]
     return any(not _same(probes[0], p) for p in probes[1:])
 
@@ -883,7 +880,7 @@ class GltfWriter:
         trs = _trs(prim, t)
         bake = None
         if not _holds(trs, world):  # a node has no shear: put it in the points, unless the prim moves
-            if _animated(prim):
+            if _animated(prim, self.inv.time_range):
                 self.ledger.sheared.append(str(prim.GetPath()))
             else:
                 bake, trs = world, {"translation": [0.0] * 3, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0] * 3}
@@ -974,10 +971,10 @@ class GltfWriter:
 
     def _animate(self, glb: _Glb, prim, node: int) -> None:
         """Bake a moving node's local-to-world as glTF animation channels."""
-        if not _animated(prim):
+        if not _animated(prim, self.inv.time_range):
             return
         stage = prim.GetStage()
-        start, end = int(stage.GetStartTimeCode()), int(stage.GetEndTimeCode())
+        start, end = (int(t) for t in self.inv.time_range)
         fps = stage.GetTimeCodesPerSecond() or stage.GetFramesPerSecond() or 24.0
         step = max(1, round((end - start + 1) / 600))  # keep a long shot's file bounded
         frames = list(range(start, end + 1, step))

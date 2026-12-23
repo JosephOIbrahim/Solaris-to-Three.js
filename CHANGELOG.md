@@ -19,6 +19,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Preview from any output folder**, with no Node.js, in a browser or, as a trial, inside the panel: `webexport.preview` serves the export folder to this machine only.
 - **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
 - `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.
+- `npm run test:houdini`, which tests this checkout in the Houdini on this machine with one command: the Web Export node in all four formats, a Karma scene from Houdini to the three.js page, and the Hydra viewer. `-- --gui` adds a real Houdini window, `-- --hip shot.hip` tests your own scene. The browser tests draw on the graphics card with `GPU=1`, and fail if they fall back to software.
 
 ### Changed
 
@@ -45,6 +46,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Preview** on an export outside `stages/` opened the viewer on its sample scene. It opens your page when glTF was exported.
 - The panel said "kept" in green wherever a format had no line for a feature, even when that format reported the same missing file under another name. It now says "not reported".
 - The text report cut long lines at 72 characters, sometimes in the middle of a fix. It wraps them.
+- **Animation from Houdini was lost without a word in glTF and X3D.** Solaris states no start or end time on its stage, and the writers took that to mean nothing moves. With a Cache LOP set to **Always Cache All Frames** the motion now goes out. Without one, Houdini passes on a single frame, and the report says so and names the fix.
+- X3D put an object at the origin when Houdini gave its position as a time sample.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
 - Point lights ignored the stage's units: a lamp in a centimetre stage was 10,000 times too bright. Normalized sphere and cylinder lights, and distant lights that are not normalized, now match the Hydra viewer's numbers.

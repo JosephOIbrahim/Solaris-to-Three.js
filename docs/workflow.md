@@ -17,6 +17,7 @@ Run `npm ci` as well if `package-lock.json` changed.
 
 1. Edit, then add one line under `## [Unreleased]` in `CHANGELOG.md`.
 2. Test with `npm test`. If you touched the census, also run the suite under Houdini's Python, which ships the same USD 26.05 as the browser: `& "C:\Program Files\Side Effects Software\Houdini 22.0.466\bin\hython.exe" -m unittest discover -s tests`.
+   If you touched the node, the panel or an exporter, run `npm run test:houdini` too. It opens the installed Houdini by itself with throwaway settings, takes a Karma scene to the web page, and puts both pictures in `shots/houdini/`. `npm run test:houdini -- --gui` also presses the shelf and panel buttons in a real window. It needs `npm install --no-save playwright && npx playwright install chromium` once.
 3. Commit: `git add <files>`, then `git commit -m "fix: what changed"`.
 4. Push: `git pull --rebase`, then `git push`. If the push is rejected, someone pushed first: pull again, re-test, push.
 5. Check CI with `gh run list --limit 1`.

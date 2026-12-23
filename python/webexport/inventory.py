@@ -28,7 +28,7 @@ __all__ = [
     "Inventory", "MeshFact", "InstancerFact", "MaterialFact", "LightFact", "CameraFact",
     "VariantFact", "CompositionFact", "TextureFact", "StageFacts",
     "build_inventory", "gather", "is_absolute", "inside", "asset_location",
-    "animated_attributes", "scale_animated", "xform_animated",
+    "animated_attributes", "one_frame_only", "scale_animated", "time_range", "xform_animated",
 ]
 
 MaterialKind = Literal["preview", "materialx", "other"]
@@ -452,8 +452,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
         root_layer=root.identifier,
         up_axis=str(UsdGeom.GetStageUpAxis(stage)),
         meters_per_unit=float(UsdGeom.GetStageMetersPerUnit(stage)),
-        time_range=((float(stage.GetStartTimeCode()), float(stage.GetEndTimeCode()))
-                    if stage.HasAuthoredTimeCodeRange() else None),
+        time_range=time_range(stage),
     )
     comp = inv.composition
 
@@ -629,6 +628,46 @@ def animated_attributes(stage: Usd.Stage) -> list[str]:
     return found
 
 
+def _transform_samples(stage: Usd.Stage):
+    """(prim, [samples per xformOp that has any]) for each prim with a sampled transform of its own."""
+    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        if prim.IsA(UsdGeom.Xformable):
+            ops = [op.GetTimeSamples() for op in UsdGeom.Xformable(prim).GetOrderedXformOps()]
+            ops = [times for times in ops if times]
+            if ops:
+                yield prim, ops
+
+
+def time_range(stage: Usd.Stage) -> tuple[float, float] | None:
+    """The stage's own range, or the span of its transform samples when it states none.
+
+    Solaris authors no start or end on the stage a LOP cooks, not even after a Cache LOP has put
+    every frame in it, so a missing range does not mean a still. None when nothing says otherwise.
+    """
+    if stage.HasAuthoredTimeCodeRange():
+        return float(stage.GetStartTimeCode()), float(stage.GetEndTimeCode())
+    times = [t for _prim, ops in _transform_samples(stage) for op in ops for t in op]
+    return (float(min(times)), float(max(times))) if times and max(times) > min(times) else None
+
+
+def one_frame_only(stage: Usd.Stage) -> list[str]:
+    """Meshes and instancers whose transform or points hold exactly one time sample.
+
+    That is how a LOP network that changes over time looks from outside: Solaris cooks the frame
+    it is on, and authors that frame as the only sample. A still network authors no sample at all.
+    """
+    single = {str(prim.GetPath()) for prim, ops in _transform_samples(stage) if max(map(len, ops)) == 1}
+    found = []
+    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        if not (prim.IsA(UsdGeom.Mesh) or prim.IsA(UsdGeom.PointInstancer)):
+            continue
+        path = prim.GetPath()
+        points = prim.GetAttribute("points" if prim.IsA(UsdGeom.Mesh) else "positions")
+        if points.GetNumTimeSamples() == 1 or any(str(p) in single for p in path.GetPrefixes()):
+            found.append(str(path))
+    return found
+
+
 def _world_scale(prim, time: float) -> tuple[float, float, float]:
     matrix = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(time))
     sx, sy, sz = (math.sqrt(sum(matrix.GetRow(i)[col] ** 2 for col in range(3))) for i in range(3))
@@ -638,10 +677,11 @@ def _world_scale(prim, time: float) -> tuple[float, float, float]:
 
 
 def _sample_times(stage: Usd.Stage) -> tuple[float, float, float] | None:
-    """The writers' three probes: start, middle and end. None when the stage declares no range."""
-    start, end = stage.GetStartTimeCode(), stage.GetEndTimeCode()
-    if start is None or end is None or end <= start:
+    """The writers' three probes: start, middle and end. None when there is no range to probe."""
+    span = time_range(stage)
+    if span is None or span[1] <= span[0]:
         return None
+    start, end = span
     return start, (start + end) / 2.0, end
 
 
