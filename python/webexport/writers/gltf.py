@@ -37,7 +37,7 @@ from ..meshes import (bound_material, display_color, instance_groups, is_visible
                       prototype_paths, prototype_prims, prototype_xform, select_faces,
                       stage_time, stage_time_code, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
-from ..progress import tick
+from ..progress import finish_first, tick
 from ..report import LossReport
 from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
 from .base import ExportResult
@@ -787,6 +787,10 @@ class GltfWriter:
             cameras.sort(key=lambda c: 0 if str(c.GetPath()) == want_cam else 1)
         for cam in cameras:
             self._camera(glb, cam)
+        with finish_first():  # from here on it writes: a stop before this leaves the folder as it was
+            return self._save(glb, stage, inv, out_dir, settings, lights)
+
+    def _save(self, glb: _Glb, stage: Usd.Stage, inv, out_dir: Path, settings, lights) -> ExportResult:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         entry = self.entry_file(stage, out_dir)
@@ -849,9 +853,11 @@ class GltfWriter:
             normal_xform = point_xform.GetInverse().GetTranspose()
             if point_xform.GetDeterminant3() < 0.0:  # a mirror baked into the points turns faces inside out
                 reverse = not reverse
+        tick(0)
         whole = triangulate_corners(counts, indices, reverse=reverse, points=local)
         primitives = []
         for binder, bound, faces in material_parts(prim):
+            tick(0)
             tri_points, tri_corners, tri_faces = select_faces(*whole, faces)
             if not tri_points:
                 continue
@@ -866,6 +872,7 @@ class GltfWriter:
                 for i in range(1, len(tri_points), 3):
                     for corners in (tri_points, tri_corners, normals):
                         corners[i], corners[i + 1] = corners[i + 1], corners[i]
+            tick(0)
             uv = _uvs(prim, tri_points, tri_corners, tri_faces, len(points), time, uv_name=uv_name)
             positions, expanded_normals, expanded_uv, indices_out = expand_vertices(local, normals, uv, tri_points)
             attributes = {"POSITION": glb.accessor(positions, "float", "VEC3", minmax=True),
@@ -941,6 +948,7 @@ class GltfWriter:
                 continue
             primitives = []
             for p_mesh in prototype_prims(proto):
+                tick(0)
                 if not p_mesh.IsA(UsdGeom.Mesh):
                     continue  # reported by the profile
                 built = self._build_primitives(glb, p_mesh, t, point_xform=prototype_xform(p_mesh, proto, tc))
@@ -999,6 +1007,7 @@ class GltfWriter:
         frames = list(range(start, end + 1, step))
         if frames[-1] != end:
             frames.append(end)
+        tick(0)
         samples = [_trs(prim, frame) for frame in frames]
         times = [(frame - start) / float(fps) for frame in frames]
 

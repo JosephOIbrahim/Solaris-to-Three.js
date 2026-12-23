@@ -9,6 +9,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -497,6 +498,19 @@ class Contracts(TempCase):
         self.assertEqual(api.preview_url(ROOT / "stages" / "hero" / "shot.usda"),
                          "http://127.0.0.1:5180/?stage=/stages/hero/shot.usda")
         self.assertIsNone(api.preview_url(self.tmp / "shot.usda"))
+
+
+class VolumeFileTest(unittest.TestCase):
+    def test_a_volume_is_not_told_to_become_a_usd_layer(self):
+        """USD lists a .vdb as a layer. Only Houdini's USD can open one, so the census row is put in by hand."""
+        from webexport.profiles import usd_folder as profile
+        census = {"textures": [], "errors": [], "outside": [], "layers": {".vdb": ["fx/smoke.vdb"], ".bgeo": ["a.bgeo"]}}
+        decision = ("FIX FIRST", [(profile.LAYERS, 2, "fx/smoke.vdb")], [], [], "")
+        items = profile.items_for(census, decision, profile.FolderPlan(), mock.Mock(lights=[], dome_lights=[]))
+        found = {i.feature: i for i in items if i.severity == "blocks"}
+        self.assertEqual(found["volume_file"].examples, ["fx/smoke.vdb"])
+        self.assertIn("prune the volume", found["volume_file"].fix)
+        self.assertEqual(found["layer_format"].examples, ["a.bgeo"])
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ from ..lights import PUNCTUAL, read_light
 from ..meshes import (display_color, is_visible, material_parts, prototype_paths, stage_time,
                       prototype_prims, prototype_xform, select_faces, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
-from ..progress import tick
+from ..progress import finish_first, tick
 from ..report import LossReport
 from ..surfaces import losses, read_surface, x3d_maps
 from .base import ExportResult
@@ -288,9 +288,7 @@ class X3dWriter:
             while name.lower() in used:
                 name = f"{path.stem}_{n}{path.suffix}"
                 n += 1
-            target = Path(self.out_dir) / name
-            shutil.copy2(path, target)
-            self.copied[key] = name
+            self.copied[key] = name  # copied once the scene is built, in _save
         return self.copied[key]
 
     def _parts(self, parent, prim, points, whole, label: str, holder: str | None = None):
@@ -342,7 +340,6 @@ class X3dWriter:
         self.copied = {}
         self._used_defs = set()
         self.ledger = Ledger()
-        out_dir.mkdir(parents=True, exist_ok=True)
 
         root = ET.Element("X3D", {"profile": "Immersive", "version": "4.0"})
         scene = ET.SubElement(root, "Scene")
@@ -381,6 +378,13 @@ class X3dWriter:
 
         self._instancers(container, stage, protos)
 
+        with finish_first():  # from here on it writes: a stop before this leaves the folder as it was
+            return self._save(root, stage, inv, out_dir)
+
+    def _save(self, root, stage: Usd.Stage, inv, out_dir: Path) -> ExportResult:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for source, name in self.copied.items():
+            shutil.copy2(source, out_dir / name)
         entry = self.entry_file(stage, out_dir)
         ET.indent(root, space="  ")
         body = ET.tostring(root, encoding="unicode")

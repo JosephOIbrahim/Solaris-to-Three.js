@@ -53,10 +53,10 @@ def step(text: str, fraction: float = 0.0) -> None:
         _run.report()
 
 
-def tick() -> None:
-    """One more prim or file."""
+def tick(n: int = 1) -> None:
+    """n more prims or files. tick(0) only listens for a stop, inside the work on one big prim."""
     if _run is not None:
-        _run.count += 1
+        _run.count += n
         if monotonic() - _run.last > INTERVAL:
             _run.report()
 
@@ -65,13 +65,14 @@ def tick() -> None:
 def finish_first() -> Iterator[None]:
     """Hold a stop until the next step() outside this block."""
     run = _run
+    held = run is not None and run.held
     if run is not None:
         run.held = True
     try:
         yield
     finally:
         if run is not None:
-            run.held = False
+            run.held = held
 
 
 @contextmanager
