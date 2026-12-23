@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover - fallback for older Qt5 hosts
     from PySide2 import QtCore, QtGui, QtWidgets  # type: ignore
 
 from .. import api
+from ..findings import NOT_REPORTED
 from ..inventory import gather
 from ..report import SEVERITIES, TITLES
 from ..settings import WebSettings
@@ -740,10 +741,10 @@ class WebExportPanel(QtWidgets.QWidget):
             feat_item.setFlags(feat_item.flags() & ~QtCore.Qt.ItemFlag.ItemIsEditable)
             self.matrix_table.setItem(r_idx, 0, feat_item)
             for c_idx, fmt in enumerate(fmt_cols, start=1):
-                sev, text = row.cells.get(fmt, ("ok", "kept"))
+                sev, text = row.cells.get(fmt, ("none", NOT_REPORTED))
                 cell = QtWidgets.QTableWidgetItem(text)
-                if sev == "ok":
-                    cell.setForeground(QtGui.QColor(PALETTE["moss"]))
+                if sev == "none":
+                    cell.setForeground(QtGui.QColor(PALETTE["muted"]))
                 else:
                     _, fg, bg = SEVERITY_STYLE[sev]
                     cell.setForeground(QtGui.QColor(fg))

@@ -7,6 +7,7 @@ is the terminal rendering and mirrors tools/web_census.py.
 from __future__ import annotations
 
 import json
+import textwrap
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -22,6 +23,12 @@ LEADS: dict[str, str] = {
     "GO": "Nothing found that stops it. Open it in the viewer.",
 }
 WIDTH = 72
+
+
+def _wrapped(text: str) -> list[str]:
+    """Indented lines of at most WIDTH. Nothing is cut; a path longer than a line stays whole, to copy."""
+    return textwrap.wrap(text, WIDTH, initial_indent=" " * 5, subsequent_indent=" " * 7,
+                         break_long_words=False, break_on_hyphens=False)
 
 
 @dataclass
@@ -80,11 +87,11 @@ class LossReport:
             for it in group:
                 lines.append(f"  {MARKS[sev]}  {it.feature:<52}{it.count:>4}")
                 if it.examples:
-                    lines.append(f"     {str(it.examples[0])[:WIDTH - 5]}")
+                    lines += _wrapped(str(it.examples[0]))
                 if it.becomes:
-                    lines.append(f"     becomes: {it.becomes}"[:WIDTH])
+                    lines += _wrapped(f"becomes: {it.becomes}")
                 if it.fix:
-                    lines.append(f"     fix: {it.fix}"[:WIDTH])
+                    lines += _wrapped(f"fix: {it.fix}")
             lines.append("")
         if self.jev_note:
             lines.append(f"  {self.jev_note}")

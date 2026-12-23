@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any, Iterable
 
+from ..findings import NOT_REPORTED
 from ..report import LossItem, LossReport, SEVERITIES, TITLES, Verdict
 
 # House palette derived from docs/assets/logo-mark-dark.svg and docs/assets/src/lockup.html.
@@ -141,7 +142,7 @@ class MatrixRow:
 
     feature: str
     worst_severity: str
-    cells: dict[str, tuple[str, str]]  # fmt -> (severity_or_"ok", summary_text)
+    cells: dict[str, tuple[str, str]]  # fmt -> (severity_or_"none", summary_text)
 
 
 @dataclass
@@ -253,7 +254,7 @@ def build_comparison_matrix(reports: Iterable[LossReport]) -> list[MatrixRow]:
         for rep in reports:
             item = per_fmt[rep.format].get(feature)
             if item is None:
-                cells[rep.format] = ("ok", "kept")
+                cells[rep.format] = ("none", NOT_REPORTED)
             else:
                 rank = sev_order[item.severity]
                 if rank < worst_rank:

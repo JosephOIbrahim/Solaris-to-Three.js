@@ -15,6 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `viewer/page/three/`, the parts of three r187 the page imports, copied from npm by `tools/vendor_three.py`.
 - `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
+- `webexport.findings.group()` turns the per-format reports into one finding per problem, with each format's answer and fix kept beside it. Nothing shows it yet.
 
 ### Changed
 
@@ -25,6 +26,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- The panel's matrix said "kept" in green wherever a format had no line for a feature, even when that format reported the same missing file under another name. It now says "not reported".
+- The text report cut long lines at 72 characters, sometimes in the middle of a fix. It wraps them.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
 - Point lights ignored the stage's units: a lamp in a centimetre stage was 10,000 times too bright. Normalized sphere and cylinder lights, and distant lights that are not normalized, now match the Hydra viewer's numbers.

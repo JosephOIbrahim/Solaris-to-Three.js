@@ -192,7 +192,8 @@ class PanelModelTests(unittest.TestCase):
 
         # Worst severity rows sort first: blocks (texture_format) before changes (dome_light)
         self.assertEqual([row.feature for row in snap.matrix], ["texture_format", "dome_light"])
-        self.assertEqual(snap.matrix[0].cells["usd_folder"], ("ok", "kept"))
+        # A format with no such item has said nothing; it has not said the thing was kept.
+        self.assertEqual(snap.matrix[0].cells["usd_folder"], ("none", "not reported"))
         self.assertEqual(snap.matrix[0].cells["gltf"][0], "blocks")
 
         txt = panel.format_copy_text(snap)

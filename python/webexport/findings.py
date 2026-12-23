@@ -1,0 +1,141 @@
+"""The loss reports turned to face the scene: one Finding per problem, not one per format.
+
+Each LossReport answers "what does this format lose?". An artist asks the other question: "what in my
+scene needs work?". A texture that is missing is one job, even when four formats each report it.
+
+    from webexport.findings import group
+    for f in group(reports):
+        print(f.severity, f.title, f.things, f.formats)
+
+Two items are joined only when they are about the same topic, name the same things and have the same
+count. ALIASES lists the feature keys that mean the same check in different profiles. Anything else
+stays apart: two rows for one problem is untidy, one row for two problems is wrong.
+
+A format with no item under a finding has not said "kept". It has said nothing, and cell() says so.
+
+Pure Python: no pxr, no Houdini, no Qt.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+import re
+
+from .report import SEVERITIES, LossItem, LossReport
+
+NOT_REPORTED = "not reported"
+
+# feature -> topic, for keys that name the same check in different profiles. Only for "blocks" and
+# "changes": as a note, absolute_path and outside_file mean "copied in", which is not a missing file.
+ALIASES = {
+    "missing_file": "missing_file", "missing_image": "missing_file",
+    "absolute_path": "missing_file", "outside_file": "missing_file",
+    "texture_format": "image_format", "image_format": "image_format",
+}
+
+# topic -> what happened, in words an artist would use. A topic not listed falls back to its key.
+TITLES = {
+    "missing_file": "File not found",
+    "image_format": "Image format a browser can't read",
+    "composition_error": "Broken reference, payload or sublayer",
+    "udim_texture": "UDIM texture",
+    "materialx_no_uv": "Mesh has no UVs",
+    "layer_format": "Layer format a browser can't read",
+    "unsaved_layer": "Layer not saved to disk",
+    "var_path": "Path uses a $VAR",
+    "dome_texture": "Dome texture is not .hdr",
+    "sky_image": "Dome texture can't be read",
+    "sky_tint": "Dome colour is left out",
+    "second_dome": "More than one dome light",
+    "moving_dome": "Dome light is animated",
+    "approximated_light": "Light drawn as a point light",
+    "area_light": "Area light",
+    "light_dropped": "Light left out",
+    "light_not_read": "Light not used by Quick Look",
+    "light_shaping": "Light shaping left out",
+    "ignored_light": "Light left out",
+    "materialx": "MaterialX material simplified",
+    "material_input": "Material input left out",
+    "unrecognised_shader": "Shader node to check by eye",
+    "renderer_only_shader": "Renderer-only shader",
+    "shader_not_read": "Shader can't be read",
+    "unbound_mesh": "Mesh has no material",
+    "display_color": "Display colour flattened",
+    "no_uv": "Mesh has no UVs",
+    "subdivision": "Subdivision surface",
+    "skinning": "Skinned mesh",
+    "volume": "Volume",
+    "not_a_mesh": "Not a polygon mesh",
+    "nested_instancer": "Instancer inside an instancer",
+    "instancer_looks": "Instances keep one look",
+    "mesh_not_written": "Mesh missing from the file",
+    "geometry_variant": "Variant changes geometry",
+    "material_variant": "Look variants",
+    "second_look_set": "Second set of looks",
+    "animated_attribute": "Animation other than transforms",
+    "orthographic_camera": "Orthographic camera",
+    "shear": "Sheared transform",
+}
+
+_ERROR_ASSET = re.compile(r"@([^@]+)@")
+_TYPED_PATH = re.compile(r"^[A-Za-z]\w* (/.*)$")  # "RectLight /lights/key"
+
+
+@dataclass
+class Finding:
+    """One thing to fix or to know about, and what each format says of it."""
+
+    topic: str
+    severity: str  # the worst any format gives it
+    count: int
+    things: list[str] = field(default_factory=list)  # up to 3 files or prim paths
+    formats: dict[str, LossItem] = field(default_factory=dict)
+
+    @property
+    def title(self) -> str:
+        return TITLES.get(self.topic) or self.topic.replace("_", " ").capitalize()
+
+    @property
+    def fixes(self) -> dict[str, list[str]]:
+        """fix -> the formats that ask for it, worst hit first. They can disagree: the USD folder takes
+        an .exr that glTF does not, so one format's advice is never shown as if it held for all."""
+        out: dict[str, list[str]] = {}
+        for fmt, item in sorted(self.formats.items(), key=lambda kv: SEVERITIES.index(kv[1].severity)):
+            if item.fix:
+                out.setdefault(item.fix, []).append(fmt)
+        return out
+
+    def cell(self, fmt: str) -> tuple[str | None, str]:
+        """(severity, what it becomes), or (None, "not reported") when this format has no such item."""
+        item = self.formats.get(fmt)
+        return (item.severity, item.becomes) if item else (None, NOT_REPORTED)
+
+
+def thing(example: str) -> str:
+    """The file or prim an example is about: a composition error names the file it could not open."""
+    example = str(example)
+    asset = _ERROR_ASSET.search(example)
+    if asset:
+        return asset[1]
+    typed = _TYPED_PATH.match(example)
+    return typed[1] if typed else example
+
+
+def topic_of(item: LossItem) -> str:
+    return item.feature if item.severity == "note" else ALIASES.get(item.feature, item.feature)
+
+
+def group(reports: Iterable[LossReport]) -> list[Finding]:
+    """One Finding per problem, worst first, then by how many formats it touches."""
+    found: dict[tuple, Finding] = {}
+    for report in reports:
+        for item in report.items:
+            topic, things = topic_of(item), [thing(e) for e in item.examples]
+            key = (topic, item.count, tuple(things))
+            if not things or report.format in getattr(found.get(key), "formats", {}):
+                key += (report.format, item.feature)  # nothing to match on, or this format already has a line here
+            f = found.setdefault(key, Finding(topic, item.severity, item.count, things))
+            f.formats[report.format] = item
+            if SEVERITIES.index(item.severity) < SEVERITIES.index(f.severity):
+                f.severity = item.severity
+    return sorted(found.values(), key=lambda f: (SEVERITIES.index(f.severity), -len(f.formats)))
