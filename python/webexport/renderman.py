@@ -7,7 +7,7 @@ puts on screen and solves for the glTF values that give the same amounts, instea
 parameter to another. docs/renderman.md has the table, with what each parameter loses.
 
 Every parameter falls back to RenderMan's own default, because Houdini leaves out any value that equals
-it. Defaults and names: RenderMan 28's PxrSurface.args and PxrDisneyBsdf.args. The way back from a
+it. Defaults and names: RenderMan 28's PxrSurface.args, PxrLayerSurface.args and PxrDisneyBsdf.args. The way back from a
 colour and an index to PxrSurface: Pixar's UsdPreviewSurfaceParameters.osl and StandardSurfaceParameters.osl.
 
 The result says what it could not do, in three lists the report reads:
@@ -18,6 +18,7 @@ The result says what it could not do, in three lists the report reads:
 from __future__ import annotations
 
 import math
+import re
 
 from pxr import Usd, UsdShade
 
@@ -47,6 +48,31 @@ _PXR = {
     "ssAlbedo": (0.0,) * 3, "extinction": (0.0,) * 3, "volumeGlow": (0.0,) * 3,
     "glowGain": 0.0, "glowColor": (1.0,) * 3, "presence": 1.0,
 }
+# PxrLayerSurface is PxrSurface with these differences.
+_LAYER = {k: v for k, v in _PXR.items() if not k.startswith("glassRefraction2")} | {"glassRefractionRoughness": 0.1}
+
+# The pattern nodes, input -> default, from RenderMan 28's compiled shaders. The first group makes the image
+# unusable when it is changed. The second is a line in the report. The third only says how to filter or fetch.
+_IMAGE_BREAKS = {
+    "PxrTexture": {"firstChannel": (0, "from other channels of a texture"), "invertT": (1, "from a texture placed upside down"),
+                   **{n: (rest, "from a texture that is graded in its node") for n, rest in (
+                       ("colorScale", 1), ("colorOffset", 0), ("saturation", 1))}},
+    "PxrNormalMap": {"firstChannel": (0, "from other channels of a texture"), "invertT": (1, "from a texture placed upside down"),
+                     **{n: (0, f"from a normal map with {n} on") for n in ("flipX", "flipY", "invertBump", "reverse")}},
+}
+_IMAGE_LOSES = {
+    "PxrTexture": {"blur": (0, "texture blur")},
+    "PxrNormalMap": {"bumpScale": (1, "normal map strength"), "adjustAmount": (1, "normal map strength"),
+                     "surfaceNormalMix": (0, "normal map strength"), "blur": (0, "texture blur")},
+}
+_IMAGE_READ = {"filename", "linearize", "swrap", "twrap", "alphaScale", "alphaOffset", "orientation", "disable", "manifold"}
+_FETCH_ONLY = {"filter", "lerp", "missingColor", "missingAlpha", "mipBias", "maxResolution", "optimizeMemory", "verbosity"}
+_PLACES = {"scaleS": 1, "scaleT": 1, "offsetS": 0, "offsetT": 0, "angle": 0}
+_CHANNELS = {"resultRGB": "rgb", "resultR": "r", "resultG": "g", "resultB": "b", "resultA": "a", "resultN": "rgb",
+             "rgb": "rgb", "r": "r", "g": "g", "b": "b", "a": "a"}
+_DIRECTX = 1
+_TILES = re.compile(r"<(udim|u|v)>|_MAPID_", re.IGNORECASE)
+
 _AMOUNTS = {  # lobe -> what turns it on
     "diffuse": ("diffuseGain",), "specular": ("specularFaceColor", "specularEdgeColor"),
     "roughSpecular": ("roughSpecularFaceColor", "roughSpecularEdgeColor"),
@@ -96,6 +122,7 @@ class _Reader:
 
     def __init__(self, shader, defaults: dict, tc: Usd.TimeCode):
         self.shader, self.defaults, self.tc = shader, defaults, tc
+        self.asides: list[str] = []    # what the last image() loses on the way
         self.placed: set[str] = set()  # inputs whose pattern was put in the file, or said to be lost
 
     def __call__(self, name: str):
@@ -113,49 +140,104 @@ class _Reader:
         inp = self.shader.GetInput(name)
         return upstream(inp) if inp and inp.HasConnectedSource() else []
 
+    def changed(self, node, name: str, rest) -> bool:
+        """True when an input of a pattern node has a value that is not its default."""
+        value = input_value(node.GetInput(name), self.tc)
+        if value is None:
+            return False
+        if isinstance(value, str) or isinstance(rest, str):
+            return str(value) != str(rest)
+        return any(abs(float(c) - rest) > 1e-6 for c in (value if hasattr(value, "__len__") else [value]))
+
     def image(self, name: str) -> tuple[MapRef | None, str]:
         """(the image an input is wired to, why it cannot be used)."""
         nodes = self.driver(name)
         self.placed.add(name)
+        self.asides = []
         if not nodes:
             return None, ""
-        found = None
+        outputs = [a.GetName().rpartition(":")[2] for a in self.shader.GetInput(name).GetValueProducingAttributes()]
+        path, uv, wrap = None, None, ("repeat", "repeat")
         for node in nodes:
             kind = str(node.GetShaderId() or node.GetPrim().GetName())
-            if kind in ("PxrTexture", "PxrNormalMap", "UsdUVTexture") and found is None:
-                source = node.GetInput("file" if kind == "UsdUVTexture" else "filename")
-                value = input_value(source, self.tc) if source else None
-                text = getattr(value, "path", value) or ""
-                if not text:
-                    return None, f"{name}, from a {kind} with no file"
-                path = resolve_asset(source.GetAttr(), value, self.tc) if hasattr(value, "path") else None
-                suffix = "." + text.rpartition(".")[2].lower()
-                if "<udim>" in text.lower() or "_MAPID_" in text or int(input_value(node.GetInput("atlasStyle"), self.tc) or 0):
-                    return None, f"{name}, from UDIM tiles"
-                if suffix not in IMAGE_TYPES:
-                    return None, f"{name}, from a {suffix} texture"
-                if path is None or not path.is_file():
-                    return None, f"{name}, from a texture that was not found"
-                invert = input_value(node.GetInput("invertT"), self.tc)
-                if invert is not None and not int(invert):
-                    return None, f"{name}, from a texture placed upside down"
-                found = (path, node)
-            elif not kind.startswith(("UsdPrimvarReader", "PxrManifold2D")):
-                return None, f"{name}, driven by {kind}"
-            elif kind == "PxrManifold2D" and any(  # invertT is on in both nodes until someone turns it off
-                    (v := input_value(node.GetInput(n), self.tc)) is not None and abs(float(v) - rest) > 1e-6
-                    for n, rest in (("scaleS", 1), ("scaleT", 1), ("offsetS", 0), ("offsetT", 0), ("angle", 0), ("invertT", 1))):
-                return None, f"{name}, from a texture that is moved or tiled"
-        if found is None:
+            if kind in ("PxrTexture", "PxrNormalMap", "UsdUVTexture") and path is None:
+                path, why = self._file(node, kind)
+                if not why and kind != "UsdUVTexture":
+                    wrap, why = self._settings(node, kind, outputs)
+            elif kind == "PxrManifold2D":
+                uv, why = self._placement(node)
+            else:
+                why = "" if kind.startswith("UsdPrimvarReader") else f"driven by {kind}"
+            if why:
+                return None, f"{name}, {why}"
+        if path is None:
             return None, f"{name}, driven by {nodes[0].GetShaderId() or 'a node'}"
-        for tweak, rest in (("colorScale", 1.0), ("colorOffset", 0.0), ("saturation", 1.0)):
-            v = input_value(found[1].GetInput(tweak), self.tc)
-            if v is not None and any(abs(float(c) - rest) > 1e-6 for c in (v if hasattr(v, "__len__") else [v])):
-                return None, f"{name}, from a texture that is graded in its node"
-        out = [a.GetName().rpartition(":")[2] for a in self.shader.GetInput(name).GetValueProducingAttributes()]
-        channel = {"resultR": "r", "resultG": "g", "resultB": "b", "resultA": "a", "r": "r", "g": "g", "b": "b",
-                   "a": "a"}.get(out[0] if out else "", "rgb" if isinstance(self.defaults.get(name, ()), tuple) else "r")
-        return MapRef(found[0], channel), ""
+        output = outputs[0] if outputs else ""
+        if output and output not in _CHANNELS:
+            return None, f"{name}, from the {output} output of a texture"
+        channel = _CHANNELS.get(output, "rgb" if isinstance(self.defaults.get(name, ()), tuple) else "r")
+        return MapRef(path, channel, uv, wrap), ""
+
+    def _file(self, node, kind: str):
+        source = node.GetInput("file" if kind == "UsdUVTexture" else "filename")
+        value = input_value(source, self.tc) if source else None
+        text = getattr(value, "path", value) or ""
+        if not text:
+            return None, f"from a {kind} with no file"
+        if _TILES.search(text):
+            return None, "from UDIM tiles"
+        suffix = "." + text.rpartition(".")[2].lower()
+        if suffix not in IMAGE_TYPES:
+            return None, f"from a {suffix} texture"
+        path = resolve_asset(source.GetAttr(), value, self.tc) if hasattr(value, "path") else None
+        if path is None or not path.is_file():
+            return None, "from a texture that was not found"
+        return path, ""
+
+    def _settings(self, node, kind: str, outputs):
+        """(wrap, why the image cannot be used), from a PxrTexture's or PxrNormalMap's own inputs."""
+        wrap, breaks, loses = ("repeat", "repeat"), _IMAGE_BREAKS[kind], _IMAGE_LOSES[kind]
+        for n, (rest, why) in breaks.items():
+            if self.changed(node, n, rest):
+                return wrap, why
+        if "resultA" in outputs and (self.changed(node, "alphaScale", 1) or self.changed(node, "alphaOffset", 0)):
+            return wrap, "from a texture that is graded in its node"
+        if input_value(node.GetInput("orientation"), self.tc) == _DIRECTX:
+            return wrap, "from a DirectX normal map; glTF needs its green channel flipped"
+        modes = []
+        for n in ("swrap", "twrap"):
+            mode = str(input_value(node.GetInput(n), self.tc) or "default")
+            modes.append("clamp" if mode == "clamp" else "repeat")
+            if mode not in ("default", "periodic", "clamp"):
+                self.asides.append(f"{mode} outside the texture")
+        self.asides += [words for n, (rest, words) in loses.items() if self.changed(node, n, rest)]
+        for inp in node.GetInputs():
+            n = inp.GetBaseName()
+            if n not in breaks and n not in loses and n not in _IMAGE_READ | _FETCH_ONLY and inp.GetAttr().HasAuthoredValue():
+                self.asides.append(f"{n} on {kind}")
+        return tuple(modes), ""
+
+    def _placement(self, node):
+        """(the UV set, why the texture cannot be placed), from a PxrManifold2D."""
+        on = input_value(node.GetInput("enableTransforms"), self.tc)
+        if (on is None or int(on)) and any(self.changed(node, n, rest) for n, rest in _PLACES.items()):
+            return None, "from a texture that is moved or tiled"
+        if self.changed(node, "invertS", 0) or self.changed(node, "invertT", 1):
+            return None, "from a texture placed back to front or upside down"
+        known = {"enableTransforms", "invertS", "invertT", "name_uvSet", *_PLACES}
+        for inp in node.GetInputs():
+            n = inp.GetBaseName()  # randomize, warp, primvarS and what a later version adds: each moves the texture
+            if n not in known and (inp.HasConnectedSource() or self.changed(node, n, "" if isinstance(
+                    input_value(inp, self.tc), str) else 0)):
+                return None, f"from a texture placed by {n}"
+        return str(input_value(node.GetInput("name_uvSet"), self.tc) or "") or None, ""
+
+    def linearized(self, name: str) -> bool:
+        """True when RenderMan turns this image from sRGB to linear itself. A UsdUVTexture is left alone."""
+        for node in self.driver(name):
+            if str(node.GetShaderId() or "") == "PxrTexture":
+                return bool(int(input_value(node.GetInput("linearize"), self.tc) or 0))
+        return False
 
 
 def _put(look: Surface, read: _Reader, name: str, slot: str, matters: bool = True) -> bool:
@@ -165,8 +247,12 @@ def _put(look: Surface, read: _Reader, name: str, slot: str, matters: bool = Tru
         ref, why = None, f"{name}, from one channel of a texture"
     if ref:
         look.maps[slot] = ref
+        look.lost += read.asides
         if slot in ("color", "emissive"):
-            look.approx.append(f"{name}: its image is read as sRGB")
+            if not read.linearized(name):
+                look.approx.append(f"{name}: its image is read as sRGB")
+        elif read.linearized(name):
+            look.lost.append(f"linearize on the {name} texture")
     elif why:
         look.lost.append(why)
         if matters:
@@ -296,7 +382,7 @@ def _pxr_surface(read: _Reader, shader, look: Surface) -> None:
             else:
                 coat = {"name": "glass", "f0": (f0,) * 3, "f90": (reflect,) * 3, "rough": sharp, "shape": 5.0}
                 look.specular = 0.0
-        if read("glassRefraction2Blend") > OFF and read("glassRefraction2Roughness") > OFF:
+        if "glassRefraction2Blend" in read.defaults and read("glassRefraction2Blend") > OFF and read("glassRefraction2Roughness") > OFF:
             look.lost.append("second refraction roughness")
         if read("glassAnisotropy"):
             look.lost.append("glass anisotropy")
@@ -442,14 +528,15 @@ def _normal(look: Surface, read: _Reader, name: str) -> None:
     if str(nodes[0].GetShaderId() or "") != "PxrNormalMap":
         look.lost.append(f"bump, from {nodes[0].GetShaderId() or 'a node'}")
         return
+    if int(input_value(nodes[0].GetInput("disable"), read.tc) or 0):
+        read.placed.add(name)  # RenderMan does not draw it either, so nothing is lost
+        return
     ref, why = read.image(name)
     if not ref:
         look.lost.append(why)
         return
     look.maps["normal"] = MapRef(ref.path, "rgb", ref.uv, ref.wrap)
-    scale = input_value(nodes[0].GetInput("bumpScale"), read.tc)
-    if scale is not None and abs(float(scale) - 1.0) > 1e-6:
-        look.lost.append("normal map strength")
+    look.lost += read.asides
 
 
 def _presence(look: Surface, read: _Reader) -> None:
@@ -458,7 +545,7 @@ def _presence(look: Surface, read: _Reader) -> None:
         look.threshold = 0.5  # presence is a cut-out, never a fade
 
 
-_SHADERS = {"PxrSurface": (_PXR, _pxr_surface), "PxrLayerSurface": (_PXR, _pxr_surface),
+_SHADERS = {"PxrSurface": (_PXR, _pxr_surface), "PxrLayerSurface": (_LAYER, _pxr_surface),
             "PxrDisneyBsdf": (_DISNEY, _disney)}
 
 

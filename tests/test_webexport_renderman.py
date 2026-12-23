@@ -198,6 +198,113 @@ class RenderManTest(unittest.TestCase):
         material, _, _ = self.export(stage)
         self.assertNotIn("emissiveTexture", material)
 
+    def pattern(self, kind="PxrTexture", output="resultRGB", to="diffuseColor", manifold=None, **inputs):
+        """Export a material with one image pattern on it, placed by an optional PxrManifold2D."""
+        file = inputs.pop("filename", str(png(self.root / "wood.png")))
+        stage = self.stage(wires=[(to, kind, output, {"filename": file})], stand_in=False)
+        nodes = [(UsdShade.Shader.Get(stage, f"/s/m/{to}_pattern"), inputs)]
+        if manifold is not None:
+            place = UsdShade.Shader.Define(stage, "/s/m/place")
+            place.CreateIdAttr("PxrManifold2D")
+            nodes[0][0].CreateInput("manifold", T.Token).ConnectToSource(place.ConnectableAPI(), "result")
+            nodes.append((place, manifold))
+        for node, values in nodes:
+            for name, value in values.items():
+                node.CreateInput(name, T.String if isinstance(value, str) else TYPES[type(value)]).Set(value)
+        primvars = UsdGeom.PrimvarsAPI(stage.GetPrimAtPath("/s/cube"))
+        primvars.CreatePrimvar("st2", T.TexCoord2fArray, "vertex").Set([(0.25, 0.25)] * 8)
+        return self.export(stage)
+
+    def test_a_layer_surface_has_its_own_defaults(self):
+        glass = dict(diffuseGain=0.0, reflectionGain=1.0, refractionGain=1.0, glassRoughness=0.4)
+        for shader, rough in (("PxrSurface", 0.4), ("PxrLayerSurface", 0.1)):  # -1 follows the reflection; 0.1 does not
+            with self.subTest(shader=shader):
+                material, ext, _ = self.export(self.stage(shader, **glass))
+                self.assertAlmostEqual(material["pbrMetallicRoughness"]["roughnessFactor"], rough, 5)
+                self.assertEqual("clearcoat" in ext, shader == "PxrLayerSurface")
+
+    def test_texture_settings_that_stop_the_image(self):
+        for words, settings in (("other channels", {"firstChannel": 1}), ("upside down", {"invertT": 0}),
+                                ("graded", {"colorScale": (0.5, 0.5, 0.5)}), ("graded", {"saturation": 0.5}),
+                                ("UDIM", {"filename": "wood.<UDIM>.png"}), ("UDIM", {"filename": "wood_u<U>_v<V>.png"}),
+                                ("UDIM", {"filename": "wood_u<u>_v<v>.png"}),
+                                ("resultNG output", {"output": "resultNG"})):
+            with self.subTest(**settings):
+                material, _, said = self.pattern(**settings)
+                self.assertNotIn("baseColorTexture", material["pbrMetallicRoughness"])
+                self.assertIn(words, said)
+
+    def test_texture_settings_that_are_only_named(self):
+        for words, settings in (("texture blur", {"blur": 0.2}), ("black outside the texture", {"swrap": "black"}),
+                                ("somethingNew on PxrTexture", {"somethingNew": 1.0})):
+            with self.subTest(**settings):
+                material, _, said = self.pattern(**settings)
+                self.assertIn("baseColorTexture", material["pbrMetallicRoughness"])
+                self.assertIn(words, said)
+
+    def test_texture_settings_at_their_defaults_say_nothing(self):
+        material, _, said = self.pattern(firstChannel=0, invertT=1, linearize=1, swrap="default", twrap="periodic", blur=0.0,
+                                         colorScale=(1.0, 1.0, 1.0), saturation=1.0, alphaScale=1.0, alphaOffset=0.0)
+        self.assertIn("baseColorTexture", material["pbrMetallicRoughness"])
+        self.assertNotIn("left out", said)
+        self.assertNotIn("read as sRGB", said)  # linearize is what glTF does
+
+    def test_alpha_grading_matters_only_to_alpha(self):
+        self.assertNotIn("graded", self.pattern(alphaScale=0.5)[2])
+        self.assertIn("graded", self.pattern(alphaScale=0.5, output="resultA", to="presence")[2])
+
+    def test_linearize(self):
+        self.assertIn("read as sRGB", self.pattern(linearize=0)[2])
+        self.assertIn("linearize on the presence texture", self.pattern(linearize=1, output="resultR", to="presence")[2])
+
+    def test_clamp_reaches_the_sampler(self):
+        self.pattern(swrap="clamp")
+        [sampler] = self.gltf["samplers"]
+        self.assertEqual((sampler["wrapS"], sampler["wrapT"]), (33071, 10497))
+
+    def test_normal_map_settings(self):
+        normal = dict(kind="PxrNormalMap", output="resultN", to="bumpNormal")
+        self.assertIn("normalTexture", self.pattern(**normal)[0])
+        self.assertIn("normalTexture", self.pattern(**normal, orientation=0)[0])
+        for words, settings in (("DirectX", {"orientation": 1}), ("flipX", {"flipX": 1}), ("flipY", {"flipY": 1}),
+                                ("invertBump", {"invertBump": 1}), ("reverse", {"reverse": 1}),
+                                ("other channels", {"firstChannel": 1}), ("upside down", {"invertT": 0})):
+            with self.subTest(**settings):
+                material, _, said = self.pattern(**normal, **settings)
+                self.assertNotIn("normalTexture", material)
+                self.assertIn(words, said)
+        for settings in ({"bumpScale": 0.5}, {"adjustAmount": 0.5}, {"surfaceNormalMix": 0.5}):
+            with self.subTest(**settings):
+                material, _, said = self.pattern(**normal, **settings)
+                self.assertIn("normalTexture", material)
+                self.assertIn("normal map strength", said)
+        material, _, said = self.pattern(**normal, disable=1)
+        self.assertNotIn("normalTexture", material)
+        self.assertNotIn("left out", said)  # RenderMan does not draw it either
+
+    def test_manifold_settings(self):
+        for words, manifold in (("moved or tiled", {"scaleS": 2.0}), ("moved or tiled", {"angle": 90.0}),
+                                ("back to front", {"invertS": 1}), ("upside down", {"invertT": 0}),
+                                ("placed by randomize", {"randomize": 1}), ("placed by warp", {"warp": 0.5}),
+                                ("placed by primvarS", {"primvarS": "u"})):
+            with self.subTest(**manifold):
+                material, _, said = self.pattern(manifold=manifold)
+                self.assertNotIn("baseColorTexture", material["pbrMetallicRoughness"])
+                self.assertIn(words, said)
+        for manifold in ({}, {"scaleS": 1.0, "invertT": 1, "name_uvSet": ""}, {"enableTransforms": 0, "scaleS": 4.0, "angle": 90.0}):
+            with self.subTest(**manifold):  # RenderMan ignores transforms that are switched off
+                self.assertIn("baseColorTexture", self.pattern(manifold=manifold)[0]["pbrMetallicRoughness"])
+
+    def test_the_manifold_s_uv_set_is_the_one_used(self):
+        for manifold, want in ({}, 0.0), ({"name_uvSet": "st2"}, 0.25):
+            self.pattern(manifold=manifold)
+            raw = next((self.dir / "out").glob("*.glb")).read_bytes()
+            at = 28 + struct.unpack("<I", raw[12:16])[0]
+            [primitive] = self.gltf["meshes"][0]["primitives"]
+            accessor = self.gltf["accessors"][primitive["attributes"]["TEXCOORD_0"]]
+            view = self.gltf["bufferViews"][accessor["bufferView"]]
+            self.assertAlmostEqual(struct.unpack_from("<f", raw, at + view.get("byteOffset", 0) + accessor.get("byteOffset", 0))[0], want, 5)
+
     def test_disney(self):
         material, ext, said = self.export(self.stage("PxrDisneyBsdf", baseColor=(0.8, 0.2, 0.1), metallic=1.0, roughness=0.4))
         self.assertEqual(material["pbrMetallicRoughness"]["metallicFactor"], 1)

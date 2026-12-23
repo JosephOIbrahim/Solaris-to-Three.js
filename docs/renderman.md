@@ -60,7 +60,30 @@ RenderMan adds its lobes together. glTF has one layered material. So the values 
 
 The report names each of these for the material it happens to. A lobe that is off is not mentioned.
 
-**Images:** a PNG or JPEG wired straight into the main colour, the roughness, the glow, presence or the normal goes into the file. `.tex` and `.exr` files, UDIM tiles, graded, moved or tiled textures and every procedural pattern do not. Save them as one PNG to have them translated.
+**PxrLayerSurface** uses its own default for `glassRefractionRoughness`, 0.1, and has no second refraction.
+
+### Images
+
+A PNG or JPEG wired straight into the main colour, the roughness, the glow, presence or the normal goes into the file. `.tex` and `.exr` files, UDIM tiles and procedural patterns do not. Save them as one PNG to have them translated.
+
+| On the pattern node | What happens |
+|---|---|
+| `swrap`, `twrap` | Periodic and clamp carry over. Black outside the image is lost |
+| PxrManifold2D `name_uvSet` | The image uses that UV set. A file holds one set, so maps on a second one are left out |
+| PxrManifold2D transforms | A moved, tiled, turned or mirrored image is left out, unless `enableTransforms` is off |
+| `randomize`, `warp`, `primvarS` | The image is left out |
+| `colorScale`, `colorOffset`, `saturation`, `firstChannel` | The image is left out. `alphaScale` and `alphaOffset` count only when the alpha is what is wired |
+| `linearize` on a colour | The same as glTF, which always reads colour as sRGB. Off, the image looks darker than in RenderMan, and the report says so |
+| `linearize` on any other input | Lost |
+| `blur` | Lost |
+| PxrNormalMap `orientation` DirectX, `flipX`, `flipY`, `invertBump`, `reverse` | The map is left out. Flip its green channel, save it, and set OpenGL |
+| PxrNormalMap `bumpScale`, `adjustAmount`, `surfaceNormalMix` | The map goes in at full strength |
+| PxrNormalMap `disable` | No map, as in RenderMan |
+
+**Two things still to check with a RenderMan render:**
+
+- `orientation` Custom with no flips, which is PxrNormalMap's default, is taken to mean OpenGL.
+- `invertT` is on by default on the texture and on the manifold. Both on together is taken to mean the image is the right way up.
 
 PxrDisneyBsdf is close to glTF already: base colour, metallic, roughness, index, transmission, coat, sheen and emission carry over. Anisotropy, diffuse transmission and soft subsurface are lost.
 
