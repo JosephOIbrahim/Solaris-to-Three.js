@@ -49,4 +49,4 @@ A format that said nothing about a problem has not said "kept". An answer has a 
 ## Where they pull apart
 
 - **4 against 6, on the page.** Should a visitor be told that the page differs from the render? The page is clean today. Open question.
-- **3 against 4, on the node.** When one format is held back, the node fails its cook, so the answer is loud. That was decided on 2026-11-11 and stands.
+- **3 against 4, on the node.** An error is the loudest answer, but it empties the viewport and hides the stage that needs fixing. The node warns, and the picture stays. Decided on 2026-12-23.

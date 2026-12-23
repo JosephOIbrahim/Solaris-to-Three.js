@@ -62,8 +62,7 @@ def build_contents(sub):
     out = sub.node("output0") or sub.createNode("output", "output0", exact_type_name=True)
     out.parm("outputidx").set(0)
     # The badge is a Python Script LOP in the cook chain: it shows the verdict as a node
-    # message, and fails the cook on FIX FIRST. Joe's decision of 2026-11-11
-    # (fix-first-badge). The script is two lines and calls webexport.hou_node, so no logic
+    # message, as a warning, so the stage stays in the viewport (Joe, 2026-12-23). The script is two lines and calls webexport.hou_node, so no logic
     # lives in the HDA.
     badge = sub.createNode("pythonscript", BADGE, exact_type_name=True)
     badge.parm("python").set(BADGE_CODE)

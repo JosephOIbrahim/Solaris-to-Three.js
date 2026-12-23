@@ -504,7 +504,7 @@ class WebExportPanel(QtWidgets.QWidget):
         return hou.text.expandString(raw) if hou is not None else os.path.expandvars(raw)
 
     def _active_stage(self):
-        """Input 0 of a Web Export LOP (never its own stage: its badge can error), else the LOP's stage."""
+        """Input 0 of a Web Export LOP (never its own stage: it may not have cooked), else the LOP's stage."""
         if self._node is None:
             return None
         if _is_web_export_node(self._node):

@@ -61,7 +61,7 @@ The seven settings travel as `/WebSettings` attributes in the export, so the vie
 
 Set `WEBEXPORT_NO_BROWSER=1` in the environment to start the server without opening a browser, and `WEBEXPORT_PORT` to use a port other than 5180 (useful when another session already holds it).
 
-**The badge on the node repeats the verdict.** The asset contains an in-chain Python Script LOP that reads the hidden verdict. **FIX FIRST** raises an error on the node, **GO, WITH NOTES** raises a warning, and **GO** says nothing. Because the badge sits in the cook chain, a FIX FIRST verdict also fails the asset's cook. That is deliberate: a stage that cannot go to the web should not pass silently to the next node.
+**The badge on the node repeats the verdict.** The asset contains an in-chain Python Script LOP that reads the hidden verdict. **FIX FIRST** and **GO, WITH NOTES** both raise a warning with what the checks found, and **GO** says nothing. The stage always passes through, so what needs fixing stays in the viewport. Export is what holds a file back.
 
 ## Read the report
 

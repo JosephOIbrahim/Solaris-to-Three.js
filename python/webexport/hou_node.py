@@ -44,7 +44,7 @@ def _repo_root(node) -> str:
 
 
 def incoming_stage(node):
-    """The stage on input 0. Read it there, never from node.stage(): the badge can error the asset."""
+    """The stage on input 0. Read it there, never from node.stage(): the asset may not have cooked."""
     conns = node.inputConnections()
     if not conns:
         return None
@@ -107,7 +107,7 @@ def _publish(node, reports, headline):
     _put(node, "report", text)
     worst = max((VERDICT_CODE.get(r.verdict, 0) for r in reports), default=0)
     _put(node, "check_verdict", worst)
-    # The badge fails the cook with this message, so it says what the checks found and never that an
+    # The badge warns with this message, so it says what the checks found and never that an
     # export went well: some formats can be written while another is held back.
     message = " ".join(answer(group(reports), reports)) if reports else ""
     _put(node, "check_message", message)
@@ -133,7 +133,7 @@ def _refresh_badge(node):
     try:
         node.cook(force=True)
     except hou.OperationFailed:
-        pass  # the badge failing the cook with FIX FIRST is the point
+        pass  # something upstream does not cook; the report already says what the checks found
 
 
 def _out_dir(node) -> str:
@@ -208,15 +208,16 @@ def port_free(port=PORT) -> bool:
 def badge(node):
     """The in-chain Python Script LOP's cook: render the hidden verdict as a node message.
 
-    FIX FIRST raises hou.NodeError, which is how Houdini fails a cook with a clean
-    message, so a blocking export is loud on the asset itself. GO, WITH NOTES raises
-    hou.NodeWarning. GO says nothing. The code lives here, not in the HDA (principle 4).
+    Both FIX FIRST and GO, WITH NOTES raise hou.NodeWarning; GO says nothing. A warning lets the
+    stage through, so what needs fixing stays in the viewport (Joe, 2026-12-23, in place of the
+    error chosen on 2026-11-11). Holding a file back is export's job, not the cook's. The code
+    lives here, not in the HDA (principle 4).
     """
     parent = node.parent()
     code = parent.parm("check_verdict").eval() if parent.parm("check_verdict") else 0
     message = parent.parm("check_message").evalAsString() if parent.parm("check_message") else ""
     if code >= VERDICT_CODE["FIX FIRST"]:
-        raise hou.NodeError(message or "FIX FIRST: this stage would not load, or would look wrong, on the web.")
+        raise hou.NodeWarning(message or "Fix this first: the stage would not load, or would look wrong, on the web.")
     if code == VERDICT_CODE["GO, WITH NOTES"]:
         raise hou.NodeWarning(message or "GO, WITH NOTES: the web export will look different from Karma.")
 

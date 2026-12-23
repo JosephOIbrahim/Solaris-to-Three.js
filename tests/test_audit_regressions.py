@@ -683,6 +683,10 @@ class HoudiniAdapterAndMetaToolsRegressions(TempCase):
                 hou_node.publish(n_part, [held, LossReport.from_items("gltf", [])], "Export: wrote 2 file(s) to X.")
                 self.assertEqual(n_part.evalParm("check_message"),
                                  "Fix 1 thing first. USD Folder is held back. glTF can be exported.")
+                # The badge warns and never errors: an error would empty the viewport
+                with self.assertRaises(hou_node.hou.NodeWarning) as said:
+                    hou_node.badge(types.SimpleNamespace(parent=lambda: n_part))
+                self.assertIn("Fix 1 thing first.", str(said.exception))
                 self.assertTrue(n_part.evalParm("status").startswith("Export: wrote 2 file(s) to X. Fix 1 thing first."))
             finally:
                 sys.modules.pop("webexport.hou_node", None)
