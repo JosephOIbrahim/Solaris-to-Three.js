@@ -301,6 +301,16 @@ def answer(findings: list[Finding], reports: Iterable) -> tuple[str, str]:
     return "Ready to export.", "The checks found nothing that changes the look."
 
 
+def stopped_text(action: str, written: list[str], formats: list[str], answered: bool) -> str:
+    """What the artist is left with after Esc. `answered`: an earlier check's answer is still shown."""
+    left = [f for f in formats if f not in written]
+    if written:
+        text = f"{action} stopped. {_names(written)} {'was' if len(written) == 1 else 'were'} written"
+        return text + (f", {_names(left)} not." if left else ".")
+    text = f"{action} stopped." + (" Nothing was written." if action == "Export" else "")
+    return text + (" The answer shown is from before." if answered else "")
+
+
 def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
     """The answer in a few words, and the one sentence that qualifies it."""
     if snapshot.error:

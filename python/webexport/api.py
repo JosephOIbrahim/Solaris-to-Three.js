@@ -37,6 +37,7 @@ from .profiles.gltf import GltfProfile
 from .profiles.usd_folder import UsdFolderProfile
 from .profiles.usdz import UsdzProfile
 from .profiles.x3d import X3dProfile
+from .progress import Cancelled, finish_first, step
 from .report import LossItem, LossReport
 from .settings import WebSettings, read_settings
 from .validate import web_census
@@ -48,6 +49,7 @@ from .writers.usdz import UsdzWriter
 from .writers.x3d import X3dWriter
 
 FORMATS = ("usd_folder", "gltf", "x3d", "usdz")  # splats after that.
+LABELS = {"usd_folder": "USD Folder", "gltf": "glTF", "x3d": "X3D", "usdz": "USDZ"}  # as the artist reads them
 REPO = Path(__file__).resolve().parents[2]
 PORT = 5180  # server/serve.mjs
 HOUDINI_LAYER_INFO = "/HoudiniLayerInfo"  # Houdini session data; never part of a web export
@@ -86,6 +88,7 @@ def _materialized(stage: Usd.Stage) -> Iterator[Usd.Stage]:
     if not stage.GetRootLayer().anonymous:
         yield stage
         return
+    step("Reading the stage")  # one long call into USD: a stop waits for it
     tmp = Path(tempfile.mkdtemp(prefix="webexport_lop_"))
     try:
         flat = UsdUtils.FlattenLayerStack(stage)
@@ -147,6 +150,17 @@ def _assess(stage: Usd.Stage, fmt: str, facts, jev_on: bool):
     raise ValueError(f"unknown format {fmt!r}")
 
 
+def _assess_all(stage: Usd.Stage, formats, jev_on: bool, share: float):
+    """(facts, one (report, writer) per format). share: how much of the whole run this is, for progress."""
+    step("Looking through the scene", 0.1 * share)
+    facts = gather(stage, track_types=web_census.UNTESTED_TYPES)  # the one traversal
+    prepared = []
+    for n, fmt in enumerate(formats):
+        step(f"Checking {LABELS[fmt]}", (0.3 + 0.7 * n / len(formats)) * share)
+        prepared.append(_assess(stage, fmt, facts, jev_on))
+    return facts, prepared
+
+
 # Whether the node and the panel ask TypeSafe's Jev about shaders the rules don't know. It leaves the
 # machine, so it is off until the artist turns it on. What is sent: shader type names and input names.
 ASK_JEV = False
@@ -156,8 +170,7 @@ def check(stage: Usd.Stage, formats=FORMATS, jev_on: bool = True) -> list[LossRe
     """The LossReport for each format. Writes nothing to the export folder."""
     formats = _formats(formats)
     with _materialized(stage) as live:
-        facts = gather(live, track_types=web_census.UNTESTED_TYPES)
-        return [_assess(live, fmt, facts, jev_on)[0] for fmt in formats]
+        return [report for report, _writer in _assess_all(live, formats, jev_on, share=1.0)[1]]
 
 
 def preview_url(entry_file: Path) -> str | None:
@@ -185,12 +198,11 @@ def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = No
     formats = _formats(formats)
     out_dir = Path(out_dir)
     with _materialized(stage) as live:
-        facts = gather(live, track_types=web_census.UNTESTED_TYPES)  # the one traversal
         if settings is None:
             settings = read_settings(live)
         # Every report before any writer: a writer's read-only variant round-trip can dirty the
         # source root, and a later report must still describe the stage as it arrived.
-        prepared = [_assess(live, fmt, facts, jev_on) for fmt in formats]
+        facts, prepared = _assess_all(live, formats, jev_on, share=0.5)
         will_write = any(not any(i.severity == "blocks" for i in report.items) for report, _ in prepared)
         if will_write and not stage.GetRootLayer().anonymous and stage.GetRootLayer().realPath:
             src = os.path.dirname(os.path.realpath(stage.GetRootLayer().realPath))
@@ -198,11 +210,17 @@ def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = No
                 raise ValueError(f"The export folder {out_dir} overlaps the source folder {src}. "
                                  "Pick a separate folder: the export never writes into its source.")
         results = []
-        for fmt, (report, writer) in zip(formats, prepared):
+        for n, (fmt, (report, writer)) in enumerate(zip(formats, prepared)):
             if any(i.severity == "blocks" for i in report.items):  # principle 1: nothing is written
                 results.append(ExportResult(fmt, writer.entry_file(live, out_dir), [], 0, report, False))
                 continue
-            result = writer.write(live, facts.inventory, out_dir, settings)
+            try:
+                step(f"Writing {LABELS[fmt]}", 0.5 + 0.5 * n / len(formats))
+            except Cancelled as stop:
+                stop.written = [r.format for r in results if r.files]
+                raise
+            with finish_first():
+                result = writer.write(live, facts.inventory, out_dir, settings)
             shown = {"usd_folder": result.entry_file, "gltf": page_file(result.entry_file)}.get(fmt)
             url = preview_url(shown) if result.files and shown else None
             if result.files and fmt == "usd_folder" and url is None:  # say why there is no preview

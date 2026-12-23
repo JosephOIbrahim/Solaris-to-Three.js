@@ -29,6 +29,7 @@ import webbrowser
 import hou  # the one place this is allowed
 
 from . import preview
+from .progress import Cancelled, watched
 
 PORT = int(os.environ.get("WEBEXPORT_PORT", "5180"))  # 5180 is the repo default; tests use their own
 VERDICT_CODE = {"GO": 0, "GO, WITH NOTES": 1, "FIX FIRST": 2}
@@ -84,6 +85,49 @@ def _no_undo():
     """The report is an answer, not an edit: Ctrl+Z after a Check must undo the artist's last change."""
     undos = getattr(hou, "undos", None)
     return undos.disabler() if undos is not None else contextlib.nullcontext()
+
+
+_at_work = False
+
+
+def at_work() -> bool:
+    """True while a check or an export runs. Houdini handles clicks while its progress window is up."""
+    return _at_work
+
+
+@contextlib.contextmanager
+def working(name):
+    """Houdini's own progress window for a check or an export. Esc raises progress.Cancelled.
+
+    Everything stays on Houdini's thread, which owns the stage. Without a UI there is nothing to show.
+    """
+    global _at_work
+    _at_work = True
+    try:
+        if not getattr(hou, "isUIAvailable", bool)():
+            yield
+            return
+        with hou.InterruptableOperation("Press Esc to stop", long_operation_name=name, open_interrupt_dialog=True) as op:
+            def show(text, fraction):
+                try:
+                    op.updateLongProgress(fraction, text)
+                except hou.OperationInterrupted:
+                    return True
+                return False
+            with watched(show):
+                yield
+    finally:
+        _at_work = False
+
+
+def stopped(node, action: str, exc: Cancelled) -> str:
+    """Say on the node that it was stopped. The report and the badge keep the last full answer."""
+    from .panel.model import stopped_text
+    text = stopped_text(action, exc.written, formats_for(node), bool(node.parm("check_message") and node.parm("check_message").evalAsString()))
+    if node.parm("status"):  # an older asset answers in the report, which holds the last full answer
+        with _no_undo():
+            _put(node, "status", text)
+    return text
 
 
 def _say(node, text):
@@ -160,13 +204,19 @@ def _publish_error(node, action: str, exc: Exception):
 def on_check(kwargs):
     """The report only. This function never writes a file."""
     from webexport import api
+    if at_work():
+        return
     node = kwargs["node"]
     stage = incoming_stage(node)
     if stage is None:
         publish(node, [], "Check: nothing is connected to the input.")
         return
     try:
-        reports = api.check(stage, formats_for(node), jev_on=api.ASK_JEV)
+        with working("Web Export: Check"):
+            reports = api.check(stage, formats_for(node), jev_on=api.ASK_JEV)
+    except Cancelled as exc:
+        stopped(node, "Check", exc)
+        return
     except Exception as exc:
         _publish_error(node, "Check", exc)
         return
@@ -177,6 +227,8 @@ def on_check(kwargs):
 def on_export(kwargs):
     """Write the folder when nothing blocks, then show the result in the same report."""
     from webexport import api
+    if at_work():
+        return
     node = kwargs["node"]
     stage = incoming_stage(node)
     if stage is None:
@@ -184,7 +236,11 @@ def on_export(kwargs):
         return
     out_dir = _out_dir(node)
     try:
-        results = api.export(stage, formats_for(node), out_dir, web_settings(node), jev_on=api.ASK_JEV)
+        with working("Web Export: Export"):
+            results = api.export(stage, formats_for(node), out_dir, web_settings(node), jev_on=api.ASK_JEV)
+    except Cancelled as exc:
+        stopped(node, "Export", exc)
+        return
     except Exception as exc:
         _publish_error(node, "Export", exc)
         return

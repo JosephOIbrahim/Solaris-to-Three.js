@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pxr import Gf, Usd, UsdGeom, UsdShade, UsdVol
 
 from .inventory import _bound_material as bound_material
+from .progress import tick
 from .surfaces import attr_value
 
 __all__ = ["attr_value", "bound_material", "display_color", "drawn", "instance_groups", "is_visible",
@@ -99,6 +100,7 @@ def drawn(stage: Usd.Stage, tc: Usd.TimeCode) -> Iterator:
     protos = prototype_paths(stage)
     seen: set[str] = set()
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+        tick()
         found = []
         if prim.IsA(UsdGeom.PointInstancer):
             if not under(prim, protos) and is_visible(prim, tc):

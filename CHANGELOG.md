@@ -17,6 +17,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
 - **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own, and is no longer in the pane tab menus: docking a Python Panel has crashed Houdini 22.0.508.
 - **Preview from any output folder**, with no Node.js, in your browser: `webexport.preview` serves the export folder to this machine only.
+- **Check and Export show their progress and stop on Esc**, in Houdini's own progress window, from the panel and the node. A stopped Check keeps the last answer. A stopped Export never leaves a format half written.
 - **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
 - `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.
 - `npm run test:houdini`, which tests this checkout in the Houdini on this machine with one command: the Web Export node in all four formats, a Karma scene from Houdini to the three.js page, and the Hydra viewer. `-- --gui` adds a real Houdini window, `-- --hip shot.hip` tests your own scene. The browser tests draw on the graphics card with `GPU=1`, and fail if they fall back to software.

@@ -69,6 +69,10 @@ class PanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        # Before setUp patches sys.modules: a module first imported under the patch is dropped with it,
+        # and the next test then runs on two copies of the package.
+        import webexport.panel.widget  # noqa: F401
+        import webexport.preview  # noqa: F401
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -147,6 +151,73 @@ class PanelTests(unittest.TestCase):
         room = QtWidgets.QApplication.primaryScreen().availableGeometry()
         self.assertTrue(width < room.width() and height < room.height(), "bigger than the screen")
 
+    def houdini_window(self, stop_at=None):
+        """Houdini's progress window, with Esc pressed when a text starting with stop_at is shown."""
+        hou, shown = sys.modules["hou"], []
+
+        class Interrupted(Exception):
+            pass
+
+        class Operation:
+            def __init__(self, *_args, **_kwargs): pass
+            def __enter__(self): return self
+            def __exit__(self, *exc): shown.append("closed")
+
+            def updateLongProgress(self, fraction, text):
+                shown.append(text)
+                if stop_at and text.startswith(stop_at):
+                    raise Interrupted
+
+        hou.isUIAvailable, hou.InterruptableOperation, hou.OperationInterrupted = lambda: True, Operation, Interrupted
+        return shown
+
+    def test_check_says_what_it_is_doing(self):
+        shown = self.houdini_window()
+        self.panel.set_target_node(self.export_node(), auto_check=True)
+        self.assertEqual([t for t in shown if "(" not in t],
+                         ["Looking through the scene", "Checking USD Folder", "Checking glTF",
+                          "Counting what is in the scene", "closed"])
+        self.assertEqual(self.panel.head_label.text(), "Ready to export.")
+
+    def test_stopping_a_check_keeps_the_last_answer(self):
+        node = self.export_node(DIRTY)
+        node.parms["status"] = Parm("")
+        self.panel.set_target_node(node, auto_check=True)
+        before = (node.parms["report"].value, node.parms["check_verdict"].value, self.names())
+        self.assertEqual(self.houdini_window("Checking glTF"), [])
+        self.panel.run_check()
+        self.assertEqual(self.panel.head_label.text(), "Fix 6 things first.")
+        self.assertEqual((node.parms["report"].value, node.parms["check_verdict"].value, self.names()), before)
+        self.assertEqual(self.panel.status_label.text(), "Check stopped. The answer shown is from before.")
+        self.assertEqual(node.parms["status"].value, self.panel.status_label.text())
+        self.houdini_window()
+        self.panel.run_check()  # and it can run again
+        self.assertIn("Checked at", self.panel.status_label.text())
+
+    def test_stopping_an_export_never_leaves_half_a_format(self):
+        node = self.export_node()
+        self.panel.set_target_node(node)
+        self.houdini_window("Writing USD Folder")
+        self.panel.run_export()
+        self.assertEqual(self.panel.status_label.text(), "Export stopped. Nothing was written.")
+        self.assertFalse(self.out.exists() and any(self.out.iterdir()))
+        with mock.patch("webexport.progress.INTERVAL", -1):  # every tick reaches the window
+            self.houdini_window("Writing USD Folder (")
+            self.panel.run_export()
+        self.assertEqual(self.panel.status_label.text(), "Export stopped. USD Folder was written, glTF not.")
+        self.assertTrue(list(self.out.glob("*.usda")))
+        self.assertFalse(list(self.out.glob("*.glb")))
+
+    def test_a_click_while_it_works_does_nothing(self):
+        node = self.export_node()
+        self.panel.set_target_node(node)
+        from webexport import hou_node
+        with hou_node.working("Check"), mock.patch.object(self.widget.api, "check") as check:
+            self.panel.run_check()
+            hou_node.on_check({"node": node})
+        check.assert_not_called()
+        self.assertFalse(hou_node.at_work())
+
     def test_a_second_click_brings_back_the_window_that_is_open(self):
         fake, open_tabs = mock.MagicMock(), []
         desktop = fake.ui.curDesktop.return_value
@@ -169,7 +240,7 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(self.panel.isMinimized())
 
     def test_nothing_goes_to_jev_unless_asked(self):
-        node, census = self.export_node(DIRTY), self.widget.api.web_census  # the panel's own copy: setUp reloads modules
+        node, census = self.export_node(DIRTY), self.widget.api.web_census
         with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "x"}), mock.patch.object(census.jev, "ask") as ask:
             self.panel.set_target_node(node, auto_check=True)
             from webexport import hou_node

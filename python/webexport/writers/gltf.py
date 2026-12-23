@@ -36,6 +36,7 @@ from ..meshes import (bound_material, display_color, instance_groups, is_visible
                       prototype_paths, prototype_prims, prototype_xform, select_faces,
                       stage_time, stage_time_code, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
+from ..progress import tick
 from ..report import LossReport
 from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
 from .base import ExportResult
@@ -752,6 +753,7 @@ class GltfWriter:
         cameras = []
         lights = []
         for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
+            tick()
             if prim.IsA(UsdGeom.Mesh):
                 if UsdGeom.Imageable(prim).ComputePurpose() in ("default", "render") and not under(prim, protos):
                     self._mesh(glb, prim)

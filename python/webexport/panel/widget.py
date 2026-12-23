@@ -22,6 +22,7 @@ except ImportError:  # pragma: no cover - fallback for older Qt5 hosts
 from .. import api, preview
 from ..findings import NOT_REPORTED, Finding
 from ..inventory import gather
+from ..progress import Cancelled, finish_first, step
 from ..settings import WebSettings
 from ..validate import web_census
 from .model import (
@@ -38,6 +39,7 @@ from .model import (
     prim_path,
     sentence,
     short_name,
+    stopped_text,
 )
 
 HDA_TYPE = "mythandlogic::web_export::1.0"
@@ -534,6 +536,9 @@ class WebExportPanel(QtWidgets.QWidget):
         self._run("Export")
 
     def _run(self, action: str) -> None:
+        from .. import hou_node
+        if hou_node.at_work():  # a click while Houdini's progress window is up
+            return
         self._refresh_from_node()
         node, ours = self._node, _is_web_export_node(self._node)
         path = node.path() if node is not None else ""
@@ -545,30 +550,32 @@ class WebExportPanel(QtWidgets.QWidget):
                     ask = PICK_A_FORMAT if not formats else CONNECT_INPUT if ours else PICK_A_NODE
                     self.render_snapshot(build_snapshot(node_path=path, ask=ask))
                     return
-                results, line = None, ""
-                if action == "Check":
-                    reports = api.check(stage, formats, jev_on=self.cb_jev.isChecked())
-                else:
-                    out_dir = self._resolved_outdir()
-                    if ours:  # the node's own values: a spin box here rounds what it shows
-                        from .. import hou_node
-                        settings = hou_node.web_settings(node)
+                results, line, out_dir = None, "", self._resolved_outdir()
+                # The node's own values: a spin box here rounds what it shows.
+                settings = hou_node.web_settings(node) if ours else self._current_settings()
+                with hou_node.working(f"Web Export: {action}"):
+                    if action == "Check":
+                        reports = api.check(stage, formats, jev_on=self.cb_jev.isChecked())
                     else:
-                        settings = self._current_settings()
-                    results = api.export(stage, formats, out_dir, settings, jev_on=self.cb_jev.isChecked())
-                    reports = [r.report for r in results]
-                    files = sum(len(r.files) for r in results)
-                    line = f"Export: wrote {files} file(s) to {out_dir}." if files else "Export: nothing was written."
-                facts = gather(stage, track_types=web_census.UNTESTED_TYPES).inventory
+                        results = api.export(stage, formats, out_dir, settings, jev_on=self.cb_jev.isChecked())
+                        reports = [r.report for r in results]
+                        files = sum(len(r.files) for r in results)
+                        line = f"Export: wrote {files} file(s) to {out_dir}." if files else "Export: nothing was written."
+                    with finish_first():  # the answer is in: only the counts at the top are left
+                        step("Counting what is in the scene", 1.0)
+                        facts = gather(stage, track_types=web_census.UNTESTED_TYPES).inventory
                 if ours:
-                    from .. import hou_node
                     hou_node.publish(node, reports, line)
                     hou_node._refresh_badge(node)
             self.render_snapshot(build_snapshot(node_path=path, is_web_export_node=ours, inv=facts,
                                                 reports=reports, results=results, headline=line))
+        except Cancelled as exc:  # what is on screen stays: it is the last full answer
+            text = stopped_text(action, exc.written, formats, bool(self._snapshot.cards))
+            if ours:
+                hou_node.stopped(node, action, exc)
+            self._set_status(text)
         except Exception as exc:  # shown in the panel: a traceback in Houdini's console helps nobody
             if ours:
-                from .. import hou_node
                 hou_node._publish_error(node, action, exc)
             self.render_snapshot(build_snapshot(node_path=path, error=f"{action}: {exc}"))
 
