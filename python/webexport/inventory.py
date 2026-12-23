@@ -25,6 +25,7 @@ from typing import Literal
 from pxr import Ar, Sdf, Tf, Usd, UsdGeom, UsdLux, UsdShade, UsdVol
 
 from .progress import tick
+from .surfaces import surface_shader
 
 __all__ = [
     "Inventory", "MeshFact", "InstancerFact", "MaterialFact", "LightFact", "CameraFact",
@@ -61,7 +62,7 @@ class MaterialFact:
     path: str
     kind: MaterialKind                # materialx: a MaterialX surface; preview: UsdPreviewSurface; other: the rest
     shader_id: str | None             # info:id of the surface shader; None when nothing is connected
-    textures: list[str] = field(default_factory=list)  # asset paths its network reads, as authored
+    textures: list[str] = field(default_factory=list)  # asset paths the surface it exports reads, as authored
 
 
 @dataclass
@@ -294,6 +295,26 @@ def _surface(mat):
             if other:
                 return "other", other
     return "other", sid
+
+
+def _surface_network(mat_prim):
+    """Prim paths feeding the surface a flat format reads. A renderer's own surface beside it (RenderMan,
+    Arnold) reads other files, and those never reach the export."""
+    shader = surface_shader(UsdShade.Material(mat_prim))
+    if not shader:
+        return []
+    stack, order = [shader.GetPrim()], []
+    while stack:
+        prim = stack.pop()
+        if str(prim.GetPath()) in order:
+            continue
+        order.append(str(prim.GetPath()))
+        api = UsdShade.ConnectableAPI(prim)
+        # a material's outputs lead to every other renderer's surface: only its inputs feed this one
+        ports = list(api.GetInputs()) + ([] if prim.IsA(UsdShade.Material) else list(api.GetOutputs()))
+        for port in ports:
+            stack += [q for s in UsdShade.ConnectableAPI.GetConnectedSources(port)[0] if (q := s.source.GetPrim())]
+    return order
 
 
 def _network(mat_prim):
@@ -560,7 +581,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
     for mp in material_prims:
         kind, sid = _surface(UsdShade.Material(mp))
         texs = []
-        for p in _network(mp):
+        for p in _surface_network(mp):
             for x in assets_by_prim.get(p, ()):
                 if x not in texs:
                     texs.append(x)

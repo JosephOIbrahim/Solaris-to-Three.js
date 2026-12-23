@@ -141,4 +141,17 @@ def lost_shaping(prim, spots: bool, tc: Usd.TimeCode = Usd.TimeCode.Default()) -
         lost.append("light texture")
     if not spots and float(_read(prim, "shaping:cone:angle", 90.0, tc)) < 90.0:
         lost.append("cone")
+    if UsdLux.LightAPI(prim).GetFiltersRel().GetTargets():
+        lost.append("light filter")
     return lost
+
+
+def light_linked(prim) -> bool:
+    """True when the light, or its shadow, is linked to some objects and not others."""
+    if not prim or not prim.HasAPI(UsdLux.LightAPI):
+        return False
+    api = UsdLux.LightAPI(prim)
+    for links in (api.GetLightLinkCollectionAPI(), api.GetShadowLinkCollectionAPI()):
+        if links.GetIncludeRootAttr().Get() is False or links.GetExcludesRel().GetTargets():
+            return True
+    return False

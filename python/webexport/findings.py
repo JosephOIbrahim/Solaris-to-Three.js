@@ -53,6 +53,7 @@ TITLES = {
     "light_dropped": "Light left out",
     "light_not_read": "Light not used by Quick Look",
     "light_shaping": "Light shaping left out",
+    "light_linking": "Light linking left out",
     "ignored_light": "Light left out",
     "materialx": "MaterialX material simplified",
     "material_input": "Material input left out",

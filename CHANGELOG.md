@@ -52,6 +52,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Clicking **Panel** while it was open made a second window. It brings the open one to the front.
 - The one-frame warning no longer fires on saved USD layers that hold a single time sample. Only motion a live network leaves out is reported.
 - Check on a large live scene is several times faster: 66 seconds became 8 on a shot of 1,600 meshes. It no longer writes the scene out as text first.
+- Check names lights that are linked to some objects only, and light filters. The page has neither, so a linked scene comes out brighter.
+- Check counts, and holds back on, only the textures the export reads. A RenderMan texture beside a UsdPreviewSurface no longer blocks glTF or X3D.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.

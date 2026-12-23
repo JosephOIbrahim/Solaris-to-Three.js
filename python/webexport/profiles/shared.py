@@ -9,7 +9,7 @@ from __future__ import annotations
 from pxr import Usd, UsdGeom, UsdShade
 
 from ..inventory import Inventory, one_frame_only
-from ..lights import AREA, PUNCTUAL, lost_shaping
+from ..lights import AREA, PUNCTUAL, light_linked, lost_shaping
 from ..meshes import attr_value, display_color, drawn, material_parts
 from ..report import LossItem, LossReport
 from ..surfaces import losses, read_surface
@@ -114,6 +114,12 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
                 shaped[light.path] = names
     if shaped:
         items.append(_item("changes", "light_shaping", _lines(shaped), "left out; the light shines unshaped"))
+    drawn_lights = PUNCTUAL if fmt == "x3d" else (*PUNCTUAL, *AREA, "DomeLight", "DomeLight_1")
+    linked = [light.path for light in inv.lights
+              if light.type in drawn_lights and light_linked(stage.GetPrimAtPath(light.path))]
+    if linked:
+        items.append(_item("changes", "light_linking", linked, "left out; every light hits every object",
+                           "expect it brighter: lower the exposure, or export with fewer lights"))
     return items
 
 

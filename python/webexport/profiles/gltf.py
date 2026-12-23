@@ -55,7 +55,7 @@ class GltfProfile:
         if missing:
             items.append(_item("blocks", "missing_image", missing, "missing, so the file would not load",
                                "fix the path, or put the file there"))
-        udim = [t.path for t in self.inv.textures if t.is_udim]
+        udim = [t.path for t in self.inv.textures if t.path in material_images and t.is_udim]
         if udim:
             items.append(_item("blocks", "udim_texture", udim, "not loaded: glTF has no UDIM",
                                "bake the tiles to one map"))
