@@ -763,6 +763,17 @@ def _window_size() -> tuple[int, int]:
     return width, height
 
 
+def _bring_forward(widget) -> None:
+    """Its window may be behind Houdini, or minimised, and a second click has to show it."""
+    window = widget.window() if widget is not None else None
+    if window is None:
+        return
+    if window.isMinimized():
+        window.setWindowState(window.windowState() & ~QtCore.Qt.WindowState.WindowMinimized)
+    window.raise_()
+    window.activateWindow()
+
+
 def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | None:
     """The open panel, wherever the artist has put it, else a new window."""
     hou = _try_hou()
@@ -770,13 +781,15 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
     if desktop is None:
         return None
     # A tab that is already open is safe to show. A second one would be one more risky open, on the same node.
-    tabs = desktop.paneTabs()
-    for tab in tabs:
+    # Ask hou.ui: in 22.0.508 the desktop lists no floating tab, not even in floatingPaneTabs().
+    for tab in hou.ui.paneTabs():
         if tab.type() == hou.paneTabType.PythonPanel:
             iface = tab.activeInterface()
             if iface is not None and iface.name() == interface_name:
                 tab.setIsCurrentTab()
-                return tab.activeInterfaceRootWidget()
+                panel = tab.activeInterfaceRootWidget()
+                _bring_forward(panel)
+                return panel
 
     iface = hou.pypanel.interfaces().get(interface_name)
     if iface is None:

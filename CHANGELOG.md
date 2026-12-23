@@ -48,6 +48,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - The text report cut long lines at 72 characters, sometimes in the middle of a fix. It wraps them.
 - **Animation from Houdini was lost without a word in glTF and X3D.** Solaris states no start or end time on its stage, and the writers took that to mean nothing moves. With a Cache LOP set to **Always Cache All Frames** the motion now goes out. Without one, Houdini passes on a single frame, and every format's report says so and names the fix.
 - USD Folder and USDZ kept every frame of a Houdini animation but stated no start or end, so a player had no range to play. They now state it.
+- Clicking **Panel** while it was open made a second window. It brings the open one to the front.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.

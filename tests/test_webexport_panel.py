@@ -147,6 +147,27 @@ class PanelTests(unittest.TestCase):
         room = QtWidgets.QApplication.primaryScreen().availableGeometry()
         self.assertTrue(width < room.width() and height < room.height(), "bigger than the screen")
 
+    def test_a_second_click_brings_back_the_window_that_is_open(self):
+        fake, open_tabs = mock.MagicMock(), []
+        desktop = fake.ui.curDesktop.return_value
+        # As measured in 22.0.508: only hou.ui lists a floating tab.
+        desktop.paneTabs.return_value = desktop.floatingPaneTabs.return_value = []
+        fake.ui.paneTabs.side_effect = lambda: tuple(open_tabs)
+        fake.ui.globalScaleFactor.return_value = 1.0
+        tab = desktop.createFloatingPanel.return_value.paneTabs.return_value.__getitem__.return_value
+        tab.type.return_value = fake.paneTabType.PythonPanel
+        tab.activeInterface.return_value.name.return_value = "web_export_panel"
+        tab.activeInterfaceRootWidget.return_value = self.panel
+        with mock.patch.dict(sys.modules, {"hou": fake}):
+            self.widget.open_panel()
+            open_tabs.append(tab)
+            self.panel.showMinimized()
+            with mock.patch.object(self.panel, "raise_") as front:
+                self.assertIs(self.widget.open_panel(), self.panel)
+        desktop.createFloatingPanel.assert_called_once()
+        front.assert_called_once()
+        self.assertFalse(self.panel.isMinimized())
+
     def test_nothing_goes_to_jev_unless_asked(self):
         node, census = self.export_node(DIRTY), self.widget.api.web_census  # the panel's own copy: setUp reloads modules
         with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "x"}), mock.patch.object(census.jev, "ask") as ask:
