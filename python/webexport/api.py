@@ -30,7 +30,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from pxr import Usd, UsdUtils, Vt
+from pxr import Sdf, Usd, UsdUtils, Vt
 
 from .inventory import ONE_FRAME, _norm, gather, inside, one_frame_only
 from .profiles.gltf import GltfProfile
@@ -63,14 +63,14 @@ def _formats(formats) -> list[str]:
     return formats
 
 
-def _stage_name(stage: Usd.Stage) -> str:
+def _stage_name(stage: Usd.Stage, ext: str = ".usda") -> str:
     """The file name for a flattened anonymous root: the default prim's name, else "stage"."""
     default = stage.GetDefaultPrim()
-    return f"{default.GetName()}.usda" if default else "stage.usda"
+    return f"{default.GetName()}{ext}" if default else f"stage{ext}"
 
 
 @contextmanager
-def _materialized(stage: Usd.Stage) -> Iterator[Usd.Stage]:
+def _materialized(stage: Usd.Stage, text: bool) -> Iterator[Usd.Stage]:
     """The stage itself, or a file-backed copy when its root layer is anonymous.
 
     A Houdini LOP stage's root layer is in memory, and the USD-folder writer plans from files on
@@ -82,6 +82,9 @@ def _materialized(stage: Usd.Stage) -> Iterator[Usd.Stage]:
     /HoudiniLayerInfo is stripped: it is Houdini's, and it stays out of what is written. The
     temporary folder is removed when the caller is done; nothing is written to the export folder
     before the report says it may be (principle 1).
+
+    text: the copy becomes the exported root layer, which is a .usda. Otherwise it is binary: a shot of
+    1,600 meshes took 45 seconds to write and read back as 1.1 GB of text, and 3 as binary.
     """
     if not stage.GetRootLayer().anonymous:
         yield stage
@@ -89,12 +92,13 @@ def _materialized(stage: Usd.Stage) -> Iterator[Usd.Stage]:
     tmp = Path(tempfile.mkdtemp(prefix="webexport_lop_"))
     try:
         flat = UsdUtils.FlattenLayerStack(stage)
-        staged = tmp / _stage_name(stage)
+        if flat.GetPrimAtPath(HOUDINI_LAYER_INFO):  # before the write: afterwards means writing it all again
+            strip = Sdf.BatchNamespaceEdit()
+            strip.Add(HOUDINI_LAYER_INFO, Sdf.Path.emptyPath)
+            flat.Apply(strip)
+        staged = tmp / _stage_name(stage, ".usda" if text else ".usdc")
         flat.Export(str(staged))
         live = Usd.Stage.Open(str(staged))
-        if live.GetPrimAtPath(HOUDINI_LAYER_INFO):
-            live.RemovePrim(HOUDINI_LAYER_INFO)
-            live.GetRootLayer().Save()
         live.GetSessionLayer().customLayerData = {ONE_FRAME: Vt.StringArray(one_frame_only(stage))}
         yield live
     finally:
@@ -133,7 +137,7 @@ def _assess(stage: Usd.Stage, fmt: str, facts, jev_on: bool):
 def check(stage: Usd.Stage, formats=FORMATS, jev_on: bool = True) -> list[LossReport]:
     """The LossReport for each format. Writes nothing to the export folder."""
     formats = _formats(formats)
-    with _materialized(stage) as live:
+    with _materialized(stage, text=False) as live:
         facts = gather(live, track_types=web_census.UNTESTED_TYPES)
         return [_assess(live, fmt, facts, jev_on)[0] for fmt in formats]
 
@@ -162,7 +166,7 @@ def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = No
     """
     formats = _formats(formats)
     out_dir = Path(out_dir)
-    with _materialized(stage) as live:
+    with _materialized(stage, text=not {"usd_folder", "usdz"}.isdisjoint(formats)) as live:
         facts = gather(live, track_types=web_census.UNTESTED_TYPES)  # the one traversal
         if settings is None:
             settings = read_settings(live)

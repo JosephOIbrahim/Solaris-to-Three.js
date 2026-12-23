@@ -12,6 +12,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,6 +110,18 @@ class SolarisTimeTest(unittest.TestCase):
         live.GetRootLayer().subLayerPaths.append(str(saved))
         self.assertTrue(live.GetPrimAtPath("/scene/ball/mesh"))
         self.assertNotIn("one_frame", {i.feature for i in api.check(live, ["gltf"])[0].items})
+
+    def test_check_reads_a_binary_copy_of_a_live_stage(self):
+        """A 1,600 mesh shot took 45 of Check's 66 seconds to write and read a text copy of itself."""
+        seen = []
+        real = api.gather
+        with mock.patch.object(api, "gather", lambda live, **k: seen.append(live.GetRootLayer().realPath) or real(live, **k)):
+            stage = lop_stage([])
+            api.check(stage)
+            api.export(stage, ["gltf"], self.out / "g")
+            entry = api.export(stage, ["usd_folder"], self.out / "u")[0].entry_file
+        self.assertEqual([Path(p).suffix for p in seen], [".usdc", ".usdc", ".usda"])
+        self.assertEqual(entry.name, "scene.usda", "the exported name stays")
 
     def test_a_still_network_reports_nothing(self):
         doc, items = self.gltf(lop_stage([]))

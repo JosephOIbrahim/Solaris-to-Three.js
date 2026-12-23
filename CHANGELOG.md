@@ -28,6 +28,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 - **Animation from Houdini was lost without a word in glTF and X3D.** Solaris states no start or end time on its stage, and the writers took that to mean nothing moves. With a Cache LOP set to **Always Cache All Frames** the motion now goes out. Without one, Houdini passes on a single frame, and the report says so and names the fix.
 - The one-frame warning no longer fires on saved USD layers that hold a single time sample. Only motion a live network leaves out is reported.
+- Check on a large live scene is several times faster: 66 seconds became 8 on a shot of 1,600 meshes. It no longer writes the scene out as text first.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
