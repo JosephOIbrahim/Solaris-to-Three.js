@@ -3,15 +3,17 @@
 Blueprint 4.4, mission M7, and the route chosen in docs/decisions/0001-gltf-writer.md: pure
 Python from pxr, no glTF library, no numpy.
 
-What it writes: meshes (quads/ngons triangulated, purpose default and render, authored normals and
-UVs, leftHanded winding correction), stage upAxis/metersPerUnit normalization, UsdPreviewSurface
-and MaterialX to pbrMetallicRoughness, base colour textures embedded as PNG or JPEG, all cameras,
-KHR_lights_punctual for sphere/distant/cylinder lights, EXT_mesh_gpu_instancing for PointInstancers
+What it writes: meshes (quads/ngons triangulated, concave ones too, one primitive per material, purpose
+default and render, authored normals and UVs, leftHanded winding correction), one mesh shared by every
+instance of a USD prototype, stage upAxis/metersPerUnit normalization, UsdPreviewSurface and MaterialX to
+pbrMetallicRoughness, colour, normal, roughness, metallic, occlusion and emissive maps as PNG or JPEG, all
+cameras, KHR_lights_punctual for sphere/distant/cylinder lights, EXT_mesh_gpu_instancing for PointInstancers
 (multi-prototype with orientations/scales), KHR_materials_variants (session-layer safe), and baked
 node transform animations. The seven /WebSettings values travel in `extras`.
 
 validate_glb() re-opens what was written and checks the container structurally; the M7 unit test
-and ExportResult.validated both use it.
+and ExportResult.validated both use it. What was drawn and what was written are compared at the end
+(profiles/shared.py settle), so a mesh or a material input that went missing is in the report.
 """
 from __future__ import annotations
 
@@ -22,9 +24,16 @@ import struct
 import sys
 from pathlib import Path
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade
+from pxr import Gf, Usd, UsdGeom
 
+from .. import images
+from ..lights import PUNCTUAL, is_light, punctual_intensity, read_light
+from ..meshes import (bound_material, display_color, instance_groups, is_visible, material_parts,
+                      prototype_paths, prototype_prims, prototype_xform, select_faces,
+                      stage_time, stage_time_code, triangulate_corners, under)
+from ..profiles.shared import Ledger, settle
 from ..report import LossReport
+from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
 from .base import ExportResult
 
 FORMAT = "gltf"
@@ -32,28 +41,12 @@ COMPONENT = {"float": 5126, "uint": 5125}
 COMPONENT_WIDTH = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 INDEX_STRUCT_FMT = {5121: "B", 5123: "H", 5125: "I"}
 ARITY = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+WRAP = {"repeat": 10497, "clamp": 33071, "mirror": 33648}
 _OPTIONAL_TOP_ARRAYS = (
     "extensionsUsed", "extensionsRequired", "nodes", "meshes", "materials",
     "cameras", "images", "textures", "samplers", "accessors", "bufferViews",
     "animations",
 )
-
-
-def _clamp01(value: float) -> float:
-    return 0.0 if value < 0.0 else (1.0 if value > 1.0 else value)
-
-
-def _attr_val(attr, tc: Usd.TimeCode):
-    """Read an attribute at timecode tc, falling back to Default() then EarliestTime()."""
-    if not attr or not attr.IsValid():
-        return None
-    val = attr.Get(tc)
-    if val is None and tc != Usd.TimeCode.Default():
-        val = attr.Get(Usd.TimeCode.Default())
-    if val is None and attr.GetNumTimeSamples() > 0:
-        val = attr.Get(Usd.TimeCode.EarliestTime())
-    return val
 
 
 class _Glb:
@@ -69,8 +62,8 @@ class _Glb:
             "animations": [],
         }
         self._materials: dict[str, int] = {}
-        self._images: dict[str, int] = {}
-        self._default_sampler: int | None = None
+        self._images: dict[tuple, int] = {}
+        self._textures: dict[tuple, int] = {}
         self.variants: list[str] = []  # KHR_materials_variants names, in the order they are met
 
     def view(self, data: bytes, target: int | None = None) -> int:
@@ -114,53 +107,72 @@ class _Glb:
         self.doc["scenes"][0]["nodes"].append(len(self.doc["nodes"]) - 1)
         return len(self.doc["nodes"]) - 1
 
-    def image(self, path: Path) -> int | None:
-        mime = IMAGE_TYPES.get(path.suffix.lower())
-        if not mime or not path.exists():
-            return None
-        key = str(path.resolve())
-        if key in self._images:
-            return self._images[key]
-        if self._default_sampler is None:
-            self.doc["samplers"].append({"magFilter": 9729, "minFilter": 9987,
-                                         "wrapS": 10497, "wrapT": 10497})
-            self._default_sampler = len(self.doc["samplers"]) - 1
-        view = self.view(path.read_bytes(), target=None)
-        self.doc["images"].append({"mimeType": mime, "bufferView": view, "name": path.name})
-        self.doc["textures"].append({"sampler": self._default_sampler,
-                                     "source": len(self.doc["images"]) - 1})
-        index = len(self.doc["textures"]) - 1
-        self._images[key] = index
-        return index
+    def extension(self, name: str) -> None:
+        if name not in self.doc["extensionsUsed"]:
+            self.doc["extensionsUsed"].append(name)
 
-    def material(self, material: UsdShade.Material | None, label: str, tag: str = "",
-                 look=None, double_sided: bool = False) -> int:
+    def texture(self, key: tuple, name: str, mime: str, wrap: tuple[str, str], read) -> dict:
+        """A textureInfo. One image per file and one texture per (image, wrap); read() gives the bytes."""
+        if key not in self._images:
+            view = self.view(read(), target=None)
+            self.doc["images"].append({"mimeType": mime, "bufferView": view, "name": name})
+            self._images[key] = len(self.doc["images"]) - 1
+        wanted = (self._images[key], wrap)
+        if wanted not in self._textures:
+            sampler = {"magFilter": 9729, "minFilter": 9987, "wrapS": WRAP[wrap[0]], "wrapT": WRAP[wrap[1]]}
+            if sampler not in self.doc["samplers"]:
+                self.doc["samplers"].append(sampler)
+            self.doc["textures"].append({"sampler": self.doc["samplers"].index(sampler), "source": wanted[0]})
+            self._textures[wanted] = len(self.doc["textures"]) - 1
+        return {"index": self._textures[wanted]}
+
+    def image(self, ref: MapRef) -> dict:
+        path = Path(ref.path)
+        return self.texture((str(path.resolve()),), path.name, IMAGE_TYPES[path.suffix.lower()], ref.wrap,
+                            path.read_bytes)
+
+    def material(self, material, label: str, look: Surface, tag: str = "", double_sided: bool = False) -> int:
         key = ((str(material.GetPath()) if material else f"default:{label}")
                + (f"|{tag}" if tag else "")
                + ("|ds" if double_sided else ""))
         if key in self._materials:
             return self._materials[key]
-        if look is None:
-            look = _appearance(material)
-        base, metal, rough, opacity, opacity_threshold, emissive, texture, _uv_name = look
-        tex_index = self.image(texture) if texture else None
-        if tex_index is not None:
-            # Connected diffuseColor overrides fallback color in USD; do not tint texture by fallback.
-            base_factor = [1.0, 1.0, 1.0, opacity]
-        else:
-            base_factor = [base[0], base[1], base[2], opacity]
-        pbr: dict = {"baseColorFactor": base_factor,
-                     "metallicFactor": metal, "roughnessFactor": rough}
-        if tex_index is not None:
-            pbr["baseColorTexture"] = {"index": tex_index}
+        maps, _ = gltf_maps(look)
+        # A connected input replaces its fallback value in USD, so a map is never tinted by it.
+        base = (1.0, 1.0, 1.0) if "color" in maps else look.base
+        opacity = 1.0 if "opacity" in maps else look.opacity
+        rough, metal = maps.get("rough"), maps.get("metal")
+        pbr: dict = {"baseColorFactor": [*base, opacity],
+                     "metallicFactor": 1.0 if metal else look.metal,
+                     "roughnessFactor": 1.0 if rough else look.rough}
+        if "color" in maps:
+            pbr["baseColorTexture"] = self.image(maps["color"])
+        if rough or metal:
+            if usable_as_is(look, rough, metal):
+                pbr["metallicRoughnessTexture"] = self.image(rough)
+            else:
+                pair = [(ref.path, ref.channel) if ref else None for ref in (rough, metal)]
+                pbr["metallicRoughnessTexture"] = self.texture(
+                    ("packed", str(pair)), "roughness_metallic.png", "image/png", (rough or metal).wrap,
+                    lambda: images.pack_roughness_metallic(*pair))
         entry: dict = {"name": label, "pbrMetallicRoughness": pbr}
-        if opacity_threshold > 0.0:
+        if "normal" in maps:
+            entry["normalTexture"] = self.image(maps["normal"])
+        if "occlusion" in maps:
+            entry["occlusionTexture"] = self.image(maps["occlusion"])
+        if look.threshold > 0.0:
             entry["alphaMode"] = "MASK"
-            entry["alphaCutoff"] = opacity_threshold
-        elif opacity < 1.0 - 1e-6:
+            entry["alphaCutoff"] = look.threshold
+        elif opacity < 1.0 - 1e-6 or "opacity" in maps:
             entry["alphaMode"] = "BLEND"
-        if any(c > 1e-6 for c in emissive):
-            entry["emissiveFactor"] = [emissive[0], emissive[1], emissive[2]]
+        peak = max(look.emissive)
+        if peak > 1e-6:
+            entry["emissiveFactor"] = [c / max(1.0, peak) for c in look.emissive]
+            if "emissive" in maps:
+                entry["emissiveTexture"] = self.image(maps["emissive"])
+            if peak > 1.0:
+                entry["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": peak}}
+                self.extension("KHR_materials_emissive_strength")
         if double_sided:
             entry["doubleSided"] = True
         self.doc["materials"].append(entry)
@@ -197,259 +209,21 @@ class _Glb:
                 + struct.pack("<I4s", len(chunk), b"JSON") + chunk)
 
 
-def _resolve_input_value(inp, tc: Usd.TimeCode, _visited: set[str] | None = None):
-    """Read a UsdShade.Input value, following interface connections on Material/NodeGraph."""
-    if not inp:
-        return None
-    if _visited is None:
-        _visited = set()
-    if inp.HasConnectedSource():
-        try:
-            sources, _invalid = UsdShade.ConnectableAPI.GetConnectedSources(inp)
-        except Exception:
-            src = inp.GetConnectedSource()
-            sources = [src] if src else []
-        for src in sources:
-            connectable = getattr(src, "source", None) if not isinstance(src, tuple) else src[0]
-            src_name = getattr(src, "sourceName", None) if not isinstance(src, tuple) else src[1]
-            if not connectable or not src_name:
-                continue
-            prim = connectable.GetPrim()
-            key = f"{prim.GetPath()}:{src_name}"
-            if key in _visited:
-                continue
-            _visited.add(key)
-            upstream = connectable.GetInput(src_name)
-            if upstream:
-                val = _resolve_input_value(upstream, tc, _visited)
-                if val is not None:
-                    return val
-    return _attr_val(inp.GetAttr(), tc)
+def _material_sets_above(prim, inv) -> list:
+    sets = [v for v in inv.variant_sets if v.kind == "material"] if inv is not None else []
+    return [v for v in sets if under(prim, {v.prim_path})]
 
 
-def _resolve_asset_path(attr, asset, tc: Usd.TimeCode) -> Path | None:
-    """Resolve an Sdf.AssetPath using resolvedPath or layer-anchored relative resolution."""
-    if not asset or not asset.path:
-        return None
-    if asset.resolvedPath:
-        resolved = Path(asset.resolvedPath)
-        if resolved.exists():
-            return resolved
-    raw = Path(asset.path)
-    if raw.is_absolute():
-        return raw
-    for time_code in (tc, Usd.TimeCode.Default()):
-        try:
-            stack = attr.GetPropertyStack(time_code)
-        except Exception:
-            stack = []
-        for spec in stack:
-            real = spec.layer.realPath
-            if real:
-                candidate = (Path(real).parent / asset.path).resolve()
-                if candidate.exists():
-                    return candidate
-    stage = attr.GetPrim().GetStage() if attr else None
-    root_real = stage.GetRootLayer().realPath if stage else ""
-    if root_real:
-        candidate = (Path(root_real).parent / asset.path).resolve()
-        if candidate.exists():
-            return candidate
-    return raw
-
-
-def _walk_connected_shaders(start_input) -> list[UsdShade.Shader]:
-    """Cycle-safe BFS over connected UsdShade shaders and NodeGraphs starting from an Input."""
-    if not start_input:
-        return []
-    visited: set[str] = set()
-    queue = [start_input]
-    shaders: list[UsdShade.Shader] = []
-    while queue:
-        inp = queue.pop(0)
-        try:
-            sources, _invalid = UsdShade.ConnectableAPI.GetConnectedSources(inp)
-        except Exception:
-            src = inp.GetConnectedSource()
-            sources = [src] if src else []
-        for src in sources:
-            connectable = getattr(src, "source", None) if not isinstance(src, tuple) else src[0]
-            src_name = getattr(src, "sourceName", None) if not isinstance(src, tuple) else src[1]
-            if not connectable:
-                continue
-            prim = connectable.GetPrim()
-            if not prim or not prim.IsValid():
-                continue
-            path_str = prim.GetPath().pathString
-            if path_str in visited:
-                continue
-            visited.add(path_str)
-            if prim.IsA(UsdShade.Shader):
-                shader = UsdShade.Shader(prim)
-                shaders.append(shader)
-                for sub_inp in shader.GetInputs():
-                    if sub_inp.HasConnectedSource():
-                        queue.append(sub_inp)
-            elif prim.IsA(UsdShade.NodeGraph):
-                ng = UsdShade.NodeGraph(prim)
-                if src_name:
-                    out = ng.GetOutput(src_name)
-                    if out and out.HasConnectedSource():
-                        queue.append(out)
-                for sub_inp in ng.GetInputs():
-                    if sub_inp.HasConnectedSource():
-                        queue.append(sub_inp)
-    return shaders
-
-
-def _appearance(material, tc: Usd.TimeCode = Usd.TimeCode.Default()):
-    """(base, metal, rough, opacity, opacity_threshold, emissive, texture, uv_name).
-
-    Pure: nothing is added to the file, so a caller can compare two variant looks before
-    deciding whether the primitive needs a KHR_materials_variants mapping at all.
-    """
-    base = (0.8, 0.8, 0.8)
-    metal = 0.0
-    rough = 0.5
-    opacity = 1.0
-    opacity_threshold = 0.0
-    emissive = (0.0, 0.0, 0.0)
-    texture: Path | None = None
-    uv_name: str | None = None
-    if material:
-        surface = _surface_source(material)
-        if surface:
-            for name in ("diffuseColor", "base_color", "metallic", "metalness",
-                         "roughness", "specular_roughness", "opacity", "opacityThreshold",
-                         "emissiveColor", "emission_color"):
-                inp = surface.GetInput(name)
-                value = _resolve_input_value(inp, tc) if inp else None
-                if value is None:
-                    continue
-                if name in ("diffuseColor", "base_color"):
-                    base = (_clamp01(float(value[0])), _clamp01(float(value[1])),
-                            _clamp01(float(value[2])))
-                elif name in ("metallic", "metalness"):
-                    metal = _clamp01(float(value))
-                elif name in ("roughness", "specular_roughness"):
-                    rough = _clamp01(float(value))
-                elif name == "opacity":
-                    opacity = _clamp01(float(value))
-                elif name == "opacityThreshold":
-                    opacity_threshold = _clamp01(float(value))
-                elif name in ("emissiveColor", "emission_color"):
-                    emissive = (_clamp01(float(value[0])), _clamp01(float(value[1])),
-                                _clamp01(float(value[2])))
-            texture, uv_name = _base_colour_texture_and_uv(surface, tc)
-    return base, metal, rough, opacity, opacity_threshold, emissive, texture, uv_name
-
-
-def _surface_source(material):
-    """The shader output that shades this material, whichever render context carries it."""
-    for context in (UsdShade.Tokens.universalRenderContext, "mtlx"):
-        try:
-            source = material.ComputeSurfaceSource(context)[0]
-        except Exception:  # an unusable context is not an error: try the next one
-            source = None
-        if source and source.GetPrim().IsValid():
-            return source
-    return None
-
-
-def _base_colour_texture_and_uv(surface, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> tuple[Path | None, str | None]:
-    """Return (texture_path, uv_primvar_name) behind diffuseColor or base_color, if connected."""
-    tex_path: Path | None = None
-    uv_name: str | None = None
-    for name in ("diffuseColor", "base_color"):
-        inp = surface.GetInput(name)
-        if not inp or not inp.HasConnectedSource():
-            continue
-        shaders = _walk_connected_shaders(inp)
-        for shader in shaders:
-            if tex_path is None:
-                file_input = shader.GetInput("file")
-                if file_input:
-                    asset = _resolve_input_value(file_input, tc)
-                    if asset and getattr(asset, "path", None):
-                        path = _resolve_asset_path(file_input.GetAttr(), asset, tc)
-                        if path is not None and path.suffix.lower() in IMAGE_TYPES:
-                            tex_path = path
-            if uv_name is None:
-                shader_id = str(_attr_val(shader.GetIdAttr(), tc) or "")
-                if shader_id.startswith("UsdPrimvarReader"):
-                    vn_input = shader.GetInput("varname")
-                    vn = _resolve_input_value(vn_input, tc) if vn_input else None
-                    if vn:
-                        uv_name = str(vn)
-        if tex_path is not None:
-            break
-    return tex_path, uv_name
-
-
-def _base_colour_texture(surface) -> Path | None:
-    """The PNG or JPEG behind diffuseColor or base_color, if one is connected."""
-    return _base_colour_texture_and_uv(surface)[0]
-
-
-def triangulate(counts, indices) -> list[int]:
-    out, cursor = [], 0
-    for count in counts:
-        face = indices[cursor:cursor + count]
-        cursor += count
-        for i in range(1, count - 1):
-            out += [face[0], face[i], face[i + 1]]
-    return out
-
-
-def triangulate_corners(counts, indices, reverse: bool = False) -> tuple[list[int], list[int], list[int]]:
-    """Fan-triangulate faces, returning (tri_point_indices, tri_corner_indices, tri_face_indices)."""
-    tri_points: list[int] = []
-    tri_corners: list[int] = []
-    tri_faces: list[int] = []
-    cursor = 0
-    for face_idx, count in enumerate(counts):
-        for i in range(1, count - 1):
-            if reverse:
-                c0, c1, c2 = cursor, cursor + i + 1, cursor + i
-            else:
-                c0, c1, c2 = cursor, cursor + i, cursor + i + 1
-            tri_points.extend((int(indices[c0]), int(indices[c1]), int(indices[c2])))
-            tri_corners.extend((c0, c1, c2))
-            tri_faces.extend((face_idx, face_idx, face_idx))
-        cursor += count
-    return tri_points, tri_corners, tri_faces
-
-
-def _is_above(parent: str, child: str) -> bool:
-    return child == parent or child.startswith(parent.rstrip("/") + "/")
-
-
-def _prototype_paths(stage: Usd.Stage) -> list[str]:
-    paths: list[str] = []
-    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
-        if prim.IsA(UsdGeom.PointInstancer):
-            for target in UsdGeom.PointInstancer(prim).GetPrototypesRel().GetTargets():
-                paths.append(str(target))
-    return paths
-
-
-def _is_visible(prim, tc: Usd.TimeCode) -> bool:
-    return UsdGeom.Imageable(prim).ComputeVisibility(tc) != UsdGeom.Tokens.invisible
-
-
-def _variant_mappings(glb: _Glb, prim, inv, double_sided: bool = False) -> list[dict]:
-    """One mapping per option of every material variant set above this prim.
+def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool = False) -> list[dict]:
+    """One mapping per option of every material variant set above this mesh or face subset.
 
     Selections are evaluated strictly inside stage.GetSessionLayer() so the caller's root layer
     is never dirtied, and session-layer state is cleanly restored afterward.
     """
-    if inv is None:
-        return []
-    all_material_sets = [v for v in inv.variant_sets if v.kind == "material"]
-    use_namespace = len(all_material_sets) > 1
-    sets = [v for v in all_material_sets if _is_above(v.prim_path, prim.GetPath().pathString)]
+    sets = _material_sets_above(prim, inv)
     if not sets:
         return []
+    use_namespace = sum(v.kind == "material" for v in inv.variant_sets) > 1
     mappings: list[dict] = []
     mapped_variants: set[int] = set()
     stage = prim.GetStage()
@@ -468,14 +242,16 @@ def _variant_mappings(glb: _Glb, prim, inv, double_sided: bool = False) -> list[
             try:
                 for option in fact.options:  # read every look before writing any of them
                     vset.SetVariantSelection(option)
-                    bound = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
-                    looks.append((option, bound, _appearance(bound, tc)))
+                    bound = bound_material(prim)
+                    look = read_surface(bound, tc)
+                    ledger.material(bound, losses(look, FORMAT))
+                    looks.append((option, bound, look))
             finally:
                 if prev_session is not None:
                     vset.SetVariantSelection(prev_session)
                 else:
                     vset.ClearVariantSelection()
-            if len({repr(look[2]) for look in looks}) == 1:
+            if len({look[2].look() for look in looks}) == 1:
                 continue  # this prim looks the same in every variant: nothing to map
             for option, bound, look in looks:
                 vname = f"{fact.set_name}:{option}" if use_namespace else option
@@ -485,18 +261,10 @@ def _variant_mappings(glb: _Glb, prim, inv, double_sided: bool = False) -> list[
                 if v_idx in mapped_variants:
                     continue
                 mapped_variants.add(v_idx)
-                index = glb.material(bound, prim.GetName(), tag=f"{fact.set_name}={option}",
-                                     look=look, double_sided=double_sided)
+                index = glb.material(bound, prim.GetName(), look, tag=f"{fact.set_name}={option}",
+                                     double_sided=double_sided)
                 mappings.append({"material": index, "variants": [v_idx]})
     return mappings
-
-
-def stage_time(prim) -> float:
-    """The time a static node is written at: the stage start if authored, else 1.0."""
-    stage = prim.GetStage()
-    if stage.HasAuthoredTimeCodeRange() or stage.GetRootLayer().HasStartTimeCode():
-        return float(stage.GetStartTimeCode())
-    return 1.0
 
 
 def _trs(prim, time: float) -> dict:
@@ -570,6 +338,14 @@ def _same(a: dict, b: dict, eps: float = 1e-6) -> bool:
         elif not all(abs(x - y) <= eps for x, y in zip(va, vb)):
             return False
     return True
+
+
+def _holds(trs: dict, matrix: Gf.Matrix4d) -> bool:
+    """True when translation, rotation and scale rebuild the matrix, so nothing is sheared."""
+    x, y, z, w = trs["rotation"]
+    turn = Gf.Matrix3d(Gf.Quatd(w, x, y, z))
+    size = max(1e-12, max(abs(v) for v in trs["scale"]))
+    return all(abs(turn[r][c] * trs["scale"][r] - matrix[r][c]) <= 1e-5 * size for r in range(3) for c in range(3))
 
 
 def _node_fields(trs: dict) -> dict:
@@ -656,10 +432,10 @@ def _uvs(prim, tri_points: list[int], tri_corners: list[int], tri_faces: list[in
     if primvar is None:
         return None
     tc = Usd.TimeCode(time)
-    values = _attr_val(primvar.GetAttr(), tc)
+    values = attr_value(primvar.GetAttr(), tc)
     if not values:
         return None
-    pv_indices = _attr_val(primvar.GetIndicesAttr(), tc) if primvar.IsIndexed() else None
+    pv_indices = attr_value(primvar.GetIndicesAttr(), tc) if primvar.IsIndexed() else None
     interp = primvar.GetInterpolation()
     resolved = _resolve_corner_indices(
         interp, len(values), pv_indices, tri_points, tri_corners, tri_faces, point_count
@@ -696,16 +472,16 @@ def _read_normals(mesh: UsdGeom.Mesh, local, tri_points: list[int], tri_corners:
 
     pv = UsdGeom.PrimvarsAPI(mesh.GetPrim()).GetPrimvar("normals")
     if pv and pv.HasAuthoredValue():
-        values = _attr_val(pv.GetAttr(), tc)
+        values = attr_value(pv.GetAttr(), tc)
         if values:
             interp = pv.GetInterpolation()
             if pv.IsIndexed():
-                pv_indices = _attr_val(pv.GetIndicesAttr(), tc)
+                pv_indices = attr_value(pv.GetIndicesAttr(), tc)
 
     if not values:
         attr = mesh.GetNormalsAttr()
         if attr and attr.HasAuthoredValue():
-            values = _attr_val(attr, tc)
+            values = attr_value(attr, tc)
             interp = mesh.GetNormalsInterpolation()
 
     if not values:
@@ -940,22 +716,24 @@ class GltfWriter:
             return ExportResult(FORMAT, entry, [], 0, self.report, False)
 
         self.inv = inv
+        self.ledger = Ledger()
+        self._shared: dict[tuple, int] = {}  # one glTF mesh per instanced USD mesh and look
         glb = _Glb()
         glb.doc["scenes"][0]["extras"] = _settings_extras(settings)
 
-        proto_paths = _prototype_paths(stage)
+        protos = prototype_paths(stage)
         cameras = []
         lights = []
         for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
             if prim.IsA(UsdGeom.Mesh):
-                if UsdGeom.Imageable(prim).ComputePurpose() in ("default", "render"):
-                    if not any(_is_above(proto, str(prim.GetPath())) for proto in proto_paths):
-                        self._mesh(glb, prim)
+                if UsdGeom.Imageable(prim).ComputePurpose() in ("default", "render") and not under(prim, protos):
+                    self._mesh(glb, prim)
             elif prim.IsA(UsdGeom.PointInstancer):
-                self._instancer(glb, prim)
+                if not under(prim, protos):
+                    self._instancer(glb, prim)
             elif prim.IsA(UsdGeom.Camera):
                 cameras.append(prim)
-            elif prim.GetTypeName().endswith("Light"):
+            elif is_light(prim):
                 lights.append(prim)
 
         want_cam = getattr(settings, "camera", None) if settings is not None else None
@@ -983,8 +761,7 @@ class GltfWriter:
             glb.doc["scenes"][0]["nodes"] = [len(glb.doc["nodes"]) - 1]
 
         if glb.variants:  # KHR_materials_variants: every look, and the player picks one
-            if "KHR_materials_variants" not in glb.doc["extensionsUsed"]:
-                glb.doc["extensionsUsed"].append("KHR_materials_variants")
+            glb.extension("KHR_materials_variants")
             glb.doc.setdefault("extensions", {}).setdefault(
                 "KHR_materials_variants", {})["variants"] = [{"name": n} for n in glb.variants]
         out_dir = Path(out_dir)
@@ -998,85 +775,106 @@ class GltfWriter:
             ok, problems = False, [str(exc)]
         if not ok:
             raise RuntimeError("the .glb failed its own structural validation: " + "; ".join(problems))
-        return ExportResult(FORMAT, entry, [entry], len(data), self.report, ok)
+        report = settle(self.report, self.ledger, stage, inv, FORMAT, stage_time_code(stage))
+        return ExportResult(FORMAT, entry, [entry], len(data), report, ok)
 
     # -- prims -----------------------------------------------------------------------
-    def _build_primitive(self, glb: _Glb, prim, time: float, point_xform: Gf.Matrix4d | None = None,
-                         with_variants: bool = True) -> dict | None:
+    def _build_primitives(self, glb: _Glb, prim, time: float,
+                          point_xform: Gf.Matrix4d | None = None) -> list[dict]:
+        """One glTF primitive per material on the mesh: its own, and one for each face subset."""
         mesh = UsdGeom.Mesh(prim)
         tc = Usd.TimeCode(time)
-        counts = _attr_val(mesh.GetFaceVertexCountsAttr(), tc)
-        indices = _attr_val(mesh.GetFaceVertexIndicesAttr(), tc)
-        points = _attr_val(mesh.GetPointsAttr(), tc)
+        counts = attr_value(mesh.GetFaceVertexCountsAttr(), tc)
+        indices = attr_value(mesh.GetFaceVertexIndicesAttr(), tc)
+        points = attr_value(mesh.GetPointsAttr(), tc)
         if not counts or not indices or not points:
-            return None
-        reverse = _attr_val(mesh.GetOrientationAttr(), tc) == UsdGeom.Tokens.leftHanded
-        double_sided = bool(_attr_val(mesh.GetDoubleSidedAttr(), tc))
-        tri_points, tri_corners, tri_faces = triangulate_corners(counts, indices, reverse=reverse)
+            return []
+        reverse = attr_value(mesh.GetOrientationAttr(), tc) == UsdGeom.Tokens.leftHanded
+        double_sided = bool(attr_value(mesh.GetDoubleSidedAttr(), tc))
+        local = [Gf.Vec3d(p[0], p[1], p[2]) for p in points]
+        normal_xform = None
         if point_xform is not None:
-            local = [point_xform.Transform(Gf.Vec3d(p[0], p[1], p[2])) for p in points]
+            local = [point_xform.Transform(p) for p in local]
             normal_xform = point_xform.GetInverse().GetTranspose()
-        else:
-            local = [Gf.Vec3d(p[0], p[1], p[2]) for p in points]
-            normal_xform = None
-        bound = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
-        look = _appearance(bound, tc)
-        normals = _read_normals(mesh, local, tri_points, tri_corners, tri_faces, time,
-                                flip=False, normal_xform=normal_xform)
-        uv = _uvs(prim, tri_points, tri_corners, tri_faces, len(points), time, uv_name=look[7])
-        positions, expanded_normals, expanded_uv, indices_out = expand_vertices(local, normals, uv, tri_points)
-        attributes = {"POSITION": glb.accessor(positions, "float", "VEC3", minmax=True),
-                      "NORMAL": glb.accessor(expanded_normals, "float", "VEC3")}
-        if expanded_uv:
-            attributes["TEXCOORD_0"] = glb.accessor(expanded_uv, "float", "VEC2")
-        primitive: dict = {
-            "attributes": attributes,
-            "indices": glb.accessor(indices_out, "uint", "SCALAR", target=34963),
-            "mode": 4,
-            "material": glb.material(bound, prim.GetName(), look=look, double_sided=double_sided),
-        }
-        if with_variants:
-            mappings = _variant_mappings(glb, prim, getattr(self, "inv", None), double_sided=double_sided)
+            if point_xform.GetDeterminant3() < 0.0:  # a mirror baked into the points turns faces inside out
+                reverse = not reverse
+        whole = triangulate_corners(counts, indices, reverse=reverse, points=local)
+        primitives = []
+        for binder, bound, faces in material_parts(prim):
+            tri_points, tri_corners, tri_faces = select_faces(*whole, faces)
+            if not tri_points:
+                continue
+            look = read_surface(bound, tc)
+            if bound is None:
+                look.base = display_color(prim)[0] or look.base
+            self.ledger.material(bound, losses(look, FORMAT))
+            uv_name = next((ref.uv for ref in gltf_maps(look)[0].values() if ref.uv), None)
+            normals = _read_normals(mesh, local, tri_points, tri_corners, tri_faces, time,
+                                    normal_xform=normal_xform)
+            uv = _uvs(prim, tri_points, tri_corners, tri_faces, len(points), time, uv_name=uv_name)
+            positions, expanded_normals, expanded_uv, indices_out = expand_vertices(local, normals, uv, tri_points)
+            attributes = {"POSITION": glb.accessor(positions, "float", "VEC3", minmax=True),
+                          "NORMAL": glb.accessor(expanded_normals, "float", "VEC3")}
+            if expanded_uv:
+                attributes["TEXCOORD_0"] = glb.accessor(expanded_uv, "float", "VEC2")
+            primitive: dict = {
+                "attributes": attributes,
+                "indices": glb.accessor(indices_out, "uint", "SCALAR", target=34963),
+                "mode": 4,
+                "material": glb.material(bound, prim.GetName(), look, double_sided=double_sided),
+            }
+            mappings = _variant_mappings(glb, binder, self.inv, self.ledger, double_sided=double_sided)
             if mappings:
                 primitive["extensions"] = {"KHR_materials_variants": {"mappings": mappings}}
-        return primitive
+            primitives.append(primitive)
+        return primitives
+
+    def _share_key(self, prim) -> tuple | None:
+        """What makes two instances of one USD mesh the same glTF mesh. None when it cannot be shared."""
+        if not prim.IsInstanceProxy() or _material_sets_above(prim, self.inv):
+            return None
+        looks = tuple(str(m.GetPath()) if m else str(display_color(prim)[0]) for _, m, _f in material_parts(prim))
+        return (str(prim.GetPrimInPrototype().GetPath()), looks)
 
     def _mesh(self, glb: _Glb, prim) -> None:
         t = stage_time(prim)
-        if not _is_visible(prim, Usd.TimeCode(t)):
+        if not is_visible(prim, Usd.TimeCode(t)):
             return
-        primitive = self._build_primitive(glb, prim, t, with_variants=True)
-        if primitive is None:
-            return
-        glb.doc["meshes"].append({"name": prim.GetName(), "primitives": [primitive]})
-        node = glb.node(name=str(prim.GetPath()), mesh=len(glb.doc["meshes"]) - 1,
-                        **_node_fields(_trs(prim, t)))
+        world = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(t))
+        trs = _trs(prim, t)
+        bake = None
+        if not _holds(trs, world):  # a node has no shear: put it in the points, unless the prim moves
+            if _animated(prim):
+                self.ledger.sheared.append(str(prim.GetPath()))
+            else:
+                bake, trs = world, {"translation": [0.0] * 3, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0] * 3}
+        key = self._share_key(prim) if bake is None else None
+        index = self._shared.get(key) if key else None
+        if index is None:
+            primitives = self._build_primitives(glb, prim, t, point_xform=bake)
+            if not primitives:
+                return
+            glb.doc["meshes"].append({"name": prim.GetName(), "primitives": primitives})
+            index = len(glb.doc["meshes"]) - 1
+            if key:
+                self._shared[key] = index
+        self.ledger.written.add(str(prim.GetPath()))
+        node = glb.node(name=str(prim.GetPath()), mesh=index, **_node_fields(trs))
         self._animate(glb, prim, node)
 
     def _instancer(self, glb: _Glb, prim) -> None:
         t = stage_time(prim)
         tc = Usd.TimeCode(t)
-        if not _is_visible(prim, tc):
+        if not is_visible(prim, tc):
             return
         instancer = UsdGeom.PointInstancer(prim)
-        positions = _attr_val(instancer.GetPositionsAttr(), tc)
+        positions = attr_value(instancer.GetPositionsAttr(), tc)
         prototypes = instancer.GetPrototypesRel().GetTargets()
         if not positions or not prototypes:
             return
-        proto_indices = _attr_val(instancer.GetProtoIndicesAttr(), tc)
-        orientations = _attr_val(instancer.GetOrientationsAttr(), tc)
-        scales = _attr_val(instancer.GetScalesAttr(), tc)
-        invisible_ids = set(_attr_val(instancer.GetInvisibleIdsAttr(), tc) or ())
-        ids = _attr_val(instancer.GetIdsAttr(), tc)
-
-        groups: dict[int, list[int]] = {}
-        for idx in range(len(positions)):
-            inst_id = int(ids[idx]) if ids is not None and idx < len(ids) else idx
-            if inst_id in invisible_ids:
-                continue
-            p_idx = int(proto_indices[idx]) if proto_indices is not None and idx < len(proto_indices) else 0
-            if 0 <= p_idx < len(prototypes):
-                groups.setdefault(p_idx, []).append(idx)
+        orientations = attr_value(instancer.GetOrientationsAttr(), tc)
+        scales = attr_value(instancer.GetScalesAttr(), tc)
+        groups = instance_groups(instancer, tc)
         if not groups:
             return
 
@@ -1086,21 +884,14 @@ class GltfWriter:
             proto = stage.GetPrimAtPath(prototypes[p_idx])
             if not proto or not proto.IsValid():
                 continue
-            proto_to_world = UsdGeom.Xformable(proto).ComputeLocalToWorldTransform(tc)
-            world_to_proto = proto_to_world.GetInverse()
             primitives = []
-            for p_mesh in Usd.PrimRange(proto, Usd.TraverseInstanceProxies()):
+            for p_mesh in prototype_prims(proto):
                 if not p_mesh.IsA(UsdGeom.Mesh):
-                    continue
-                if UsdGeom.Imageable(p_mesh).ComputePurpose() not in ("default", "render"):
-                    continue
-                if p_mesh == proto:
-                    rel_xform = None
-                else:
-                    rel_xform = UsdGeom.Xformable(p_mesh).ComputeLocalToWorldTransform(tc) * world_to_proto
-                built = self._build_primitive(glb, p_mesh, t, point_xform=rel_xform, with_variants=False)
-                if built is not None:
-                    primitives.append(built)
+                    continue  # reported by the profile
+                built = self._build_primitives(glb, p_mesh, t, point_xform=prototype_xform(p_mesh, proto, tc))
+                if built:
+                    primitives += built
+                    self.ledger.written.add(str(p_mesh.GetPath()))
             if not primitives:
                 continue
             glb.doc["meshes"].append({"name": proto.GetName(), "primitives": primitives})
@@ -1136,8 +927,7 @@ class GltfWriter:
                         scale_vals.append([1.0, 1.0, 1.0])
                 inst_attrs["SCALE"] = glb.accessor(scale_vals, "float", "VEC3", target=None)
 
-            if "EXT_mesh_gpu_instancing" not in glb.doc["extensionsUsed"]:
-                glb.doc["extensionsUsed"].append("EXT_mesh_gpu_instancing")
+            glb.extension("EXT_mesh_gpu_instancing")
             node_name = str(prim.GetPath()) if len(groups) == 1 else f"{prim.GetPath()}[{p_idx}]"
             node = glb.node(name=node_name, mesh=mesh_idx, **_node_fields(base_trs),
                             extensions={"EXT_mesh_gpu_instancing": {"attributes": inst_attrs}})
@@ -1184,10 +974,10 @@ class GltfWriter:
         t = stage_time(prim)
         tc = Usd.TimeCode(t)
         camera = UsdGeom.Camera(prim)
-        focal = float(_attr_val(camera.GetFocalLengthAttr(), tc) or 35.0)
-        v_aperture = float(_attr_val(camera.GetVerticalApertureAttr(), tc) or 20.25)
-        h_aperture = float(_attr_val(camera.GetHorizontalApertureAttr(), tc) or 0.0)
-        clip = _attr_val(camera.GetClippingRangeAttr(), tc)
+        focal = float(attr_value(camera.GetFocalLengthAttr(), tc) or 35.0)
+        v_aperture = float(attr_value(camera.GetVerticalApertureAttr(), tc) or 20.25)
+        h_aperture = float(attr_value(camera.GetHorizontalApertureAttr(), tc) or 0.0)
+        clip = attr_value(camera.GetClippingRangeAttr(), tc)
         znear = max(1e-4, float(clip[0])) if clip else 0.05
         zfar = max(znear + 1.0, float(clip[1])) if clip else 1000.0
         persp: dict = {
@@ -1204,38 +994,21 @@ class GltfWriter:
 
     def _light(self, glb: _Glb, prim) -> None:
         kind = prim.GetTypeName()
-        if kind not in ("SphereLight", "DistantLight", "CylinderLight"):
-            return
         t = stage_time(prim)
         tc = Usd.TimeCode(t)
-        if not _is_visible(prim, tc):
+        if kind not in PUNCTUAL or not is_visible(prim, tc):
             return
-        lumens = _attr_val(prim.GetAttribute("inputs:intensity"), tc)
-        lumens = 1.0 if lumens is None else float(lumens)
-        stops = _attr_val(prim.GetAttribute("inputs:exposure"), tc)
-        stops = 0.0 if stops is None else float(stops)
-        c = _attr_val(prim.GetAttribute("inputs:color"), tc)
-        c = (1.0, 1.0, 1.0) if c is None else c
-        radiance = max(0.0, lumens * (2.0 ** stops))
-        normalized = bool(_attr_val(prim.GetAttribute("inputs:normalize"), tc))
-        if kind == "DistantLight":
-            intensity = radiance
-        elif kind == "SphereLight":
-            treat_as_point = bool(_attr_val(prim.GetAttribute("inputs:treatAsPoint"), tc))
-            radius = _attr_val(prim.GetAttribute("inputs:radius"), tc)
-            r = 0.5 if radius is None else float(radius)
-            intensity = radiance if (treat_as_point or normalized) else radiance * math.pi * r * r
-        else:
-            intensity = radiance
-        lights = glb.doc.setdefault("extensions", {}).setdefault("KHR_lights_punctual", {"lights": []})
-        lights["lights"].append({"type": "point" if kind != "DistantLight" else "directional",
-                                 "color": [_clamp01(float(c[0])), _clamp01(float(c[1])), _clamp01(float(c[2]))],
-                                 "intensity": float(intensity)})
-        if "KHR_lights_punctual" not in glb.doc["extensionsUsed"]:
-            glb.doc["extensionsUsed"].append("KHR_lights_punctual")
-        node = glb.node(name=str(prim.GetPath()),
-                        **_node_fields(_trs(prim, t)),
-                        extensions={"KHR_lights_punctual": {"light": len(lights["lights"]) - 1}})
+        light = read_light(prim, tc)
+        entry: dict = {"type": "directional" if kind == "DistantLight" else "point",
+                       "color": list(light.color), "intensity": punctual_intensity(prim, light, tc)}
+        if light.cone and kind != "DistantLight":
+            entry["type"] = "spot"
+            entry["spot"] = {"innerConeAngle": light.cone[0], "outerConeAngle": light.cone[1]}
+        lights = glb.doc.setdefault("extensions", {}).setdefault("KHR_lights_punctual", {"lights": []})["lights"]
+        lights.append(entry)
+        glb.extension("KHR_lights_punctual")
+        node = glb.node(name=str(prim.GetPath()), **_node_fields(_trs(prim, t)),
+                        extensions={"KHR_lights_punctual": {"light": len(lights) - 1}})
         self._animate(glb, prim, node)
 
 

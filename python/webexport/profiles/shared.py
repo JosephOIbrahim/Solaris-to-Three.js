@@ -1,0 +1,151 @@
+"""Losses the glTF and X3D files have in common, read with the writers' own readers.
+
+stage_items() is what check() reports. settle() is the writer's side: after a file is written it
+compares what was drawn with what was written, and whatever is missing goes in the report. A gap
+nobody thought of still ends up in front of the artist, instead of behind a GO.
+"""
+from __future__ import annotations
+
+from pxr import Usd, UsdGeom, UsdShade
+
+from ..inventory import Inventory
+from ..lights import PUNCTUAL, lost_shaping
+from ..meshes import attr_value, display_color, drawn, material_parts
+from ..report import LossItem, LossReport
+from ..surfaces import losses, read_surface
+
+NAMES = {"gltf": "glTF", "x3d": "X3D"}
+
+
+def _item(severity, feature, paths, becomes, fix=None) -> LossItem:
+    paths = list(paths)
+    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix)
+
+
+def _lines(lost: dict[str, list[str]]) -> list[str]:
+    return [f"{path} ({', '.join(names)})" for path, names in lost.items()]
+
+
+def material_losses(stage: Usd.Stage, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> dict[str, list[str]]:
+    """material path -> the inputs this format drops. Materials with no readable shader have their own line."""
+    out = {}
+    for fact in inv.materials:
+        prim = stage.GetPrimAtPath(fact.path)
+        if fact.kind == "other" or not prim:
+            continue
+        lost = losses(read_surface(UsdShade.Material(prim), tc), fmt)
+        if lost:
+            out[fact.path] = lost
+    return out
+
+
+def _material_item(lost: dict[str, list[str]], fmt: str) -> LossItem:
+    return _item("changes", "material_input", _lines(lost), f"left out; the {NAMES[fmt]} file has no place for it",
+                 "bake it into the colour, roughness, metallic or normal map")
+
+
+def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> list[LossItem]:
+    if stage is None:
+        return []
+    items, shapes, nested, skinned, colours, no_uv = [], [], [], [], [], []
+    surfaces: dict[str, bool] = {}  # material path -> does it use an image map
+    for prim in drawn(stage, tc):
+        path = str(prim.GetPath())
+        if prim.IsA(UsdGeom.PointInstancer):
+            nested.append(path)
+            continue
+        if not prim.IsA(UsdGeom.Mesh):
+            shapes.append(f"{prim.GetTypeName()} {path}")
+            continue
+        primvars = UsdGeom.PrimvarsAPI(prim)
+        joints = primvars.GetPrimvar("skel:jointIndices")
+        if joints and joints.HasValue():
+            skinned.append(path)
+        mapped = bare = False
+        for _, material, _faces in material_parts(prim):
+            if material is None:
+                bare = True
+                continue
+            key = str(material.GetPath())
+            if key not in surfaces:
+                surfaces[key] = bool(read_surface(material, tc).maps)
+            mapped = mapped or surfaces[key]
+        if bare:
+            opacity = primvars.FindPrimvarWithInheritance("displayOpacity")
+            faded = opacity and opacity.HasValue() and any(v < 1.0 for v in attr_value(opacity.GetAttr(), tc) or ())
+            if display_color(prim)[1] or faded:
+                colours.append(path)
+        if mapped and not any(p.HasValue() and p.GetTypeName().type.typeName in ("VtArray<GfVec2f>", "VtArray<GfVec2d>",
+                                                                                "VtArray<GfVec2h>")
+                              for p in primvars.GetPrimvarsWithValues()):
+            no_uv.append(path)
+    if shapes:
+        items.append(_item("changes", "not_a_mesh", shapes, "dropped; only polygon meshes are written",
+                           "convert it to polygons before the export"))
+    if nested:
+        items.append(_item("changes", "nested_instancer", nested, "dropped; one level of instancing is written",
+                           "flatten the inner instancer"))
+    if skinned:
+        items.append(_item("changes", "skinning", skinned, "the undeformed mesh; skeletons are not written",
+                           "bake the pose into the points"))
+    if colours:
+        items.append(_item("changes", "display_color", colours, "one flat colour; it varies over the surface",
+                           "bake it to a texture"))
+    if no_uv:
+        items.append(_item("changes", "no_uv", no_uv, "its texture cannot be placed: the mesh has no UVs",
+                           "add UVs in Houdini"))
+    lost = material_losses(stage, inv, fmt, tc)
+    if lost:
+        items.append(_material_item(lost, fmt))
+    shaped = {}
+    for light in inv.lights:
+        prim = stage.GetPrimAtPath(light.path)
+        if prim and light.type in PUNCTUAL:
+            names = lost_shaping(prim, fmt == "gltf", tc)
+            if names:
+                shaped[light.path] = names
+    if shaped:
+        items.append(_item("changes", "light_shaping", _lines(shaped), "left out; the light shines unshaped"))
+    return items
+
+
+class Ledger:
+    """What a writer actually put in the file, ticked off while it writes."""
+
+    def __init__(self):
+        self.written: set[str] = set()           # mesh paths
+        self.lost: dict[str, list[str]] = {}     # material path -> inputs dropped, over every look read
+        self.sheared: list[str] = []             # moving prims whose shear no node transform can hold
+
+    def material(self, material, lost: list[str]) -> None:
+        if material and lost:
+            names = self.lost.setdefault(str(material.GetPath()), [])
+            names += [n for n in lost if n not in names]
+
+
+def settle(report: LossReport, ledger: Ledger, stage: Usd.Stage, inv: Inventory, fmt: str,
+           tc: Usd.TimeCode) -> LossReport:
+    """The report, plus anything drawn on the stage that did not reach the file and was not reported."""
+    missing = []
+    for prim in drawn(stage, tc):
+        if prim.IsA(UsdGeom.Mesh) and str(prim.GetPath()) not in ledger.written:
+            mesh = UsdGeom.Mesh(prim)
+            if attr_value(mesh.GetPointsAttr(), tc) and attr_value(mesh.GetFaceVertexCountsAttr(), tc):
+                missing.append(str(prim.GetPath()))
+    reported = material_losses(stage, inv, fmt, tc)
+    extra = {}
+    for path, names in ledger.lost.items():
+        new = [n for n in names if n not in reported.get(path, ())]
+        if new:
+            extra[path] = new
+    items = []
+    if missing:
+        items.append(_item("changes", "mesh_not_written", missing, f"missing from the {NAMES[fmt]} file"))
+    if extra:
+        items.append(_material_item(extra, fmt))
+    if ledger.sheared:
+        items.append(_item("changes", "shear", ledger.sheared, "the nearest move, turn and scale; the shear is lost",
+                           "bake the shear into the points"))
+    if not items:
+        return report
+    return LossReport.from_items(report.format, report.items + items, jev_note=report.jev_note)

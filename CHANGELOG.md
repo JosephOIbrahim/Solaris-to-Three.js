@@ -4,6 +4,28 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+
+- The glTF and X3D reports now name every drawn prim and material input the file leaves out: shapes that are not polygon meshes, nested instancers, skinning, varying `displayColor`, textures on a mesh with no UVs, and shader inputs with no slot in the format (coat, transmission, texture placement and the rest).
+- After a glTF or X3D file is written, what was drawn is compared with what was written. A gap that no check looked for still lands in the report.
+- glTF carries normal, roughness, metallic, occlusion and emissive maps. Separate roughness and metallic files are packed into the one image glTF reads, with Pillow when it is installed and with the standard library for PNG when it is not.
+- glTF carries emission above 1 (`KHR_materials_emissive_strength`), light cones as spot lights, and colour temperature. X3D carries emission and opacity values.
+- `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
+
+### Changed
+
+- glTF writes one mesh for all instances of a USD prototype, where it used to write one per instance.
+
+### Fixed
+
+- A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
+- MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
+- Point lights ignored the stage's units: a lamp in a centimetre stage was 10,000 times too bright. Normalized sphere and cylinder lights, and distant lights that are not normalized, now match the Hydra viewer's numbers.
+- A transform on a PointInstancer prototype's own root was dropped, in glTF and X3D.
+- Concave faces were cut as fans, which covered area outside the face, in glTF and X3D.
+- Sheared transforms lost their shear in glTF. They are now baked into the points, or reported when the prim moves.
+- An unbound mesh ignored its constant `displayColor`.
+
 ## [1.0.1] - 2026-11-23
 
 Visual polish for the Houdini 22 PySide6 Python Panel, `hython` test-suite compatibility, and beta-testing onboarding guide.

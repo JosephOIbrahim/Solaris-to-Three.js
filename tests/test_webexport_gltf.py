@@ -276,8 +276,9 @@ class GltfExportTest(unittest.TestCase):
             result = api.export(stage, ["gltf"], self.out)[0]
             self.assertTrue(result.validated, result.report.render_text())
             doc = read_glb(result.entry_file)
-            self.assertGreaterEqual(len(doc["meshes"]), 2,
-                                    "geometry inside instanceable references must be written")
+            drawn = [n for n in doc["nodes"] if "mesh" in n]
+            self.assertGreaterEqual(len(drawn), 2, "geometry inside instanceable references must be written")
+            self.assertEqual(len(doc["meshes"]), 1, "instances of one USD mesh share one glTF mesh")
 
     def test_an_animated_stage_exports_time_samples(self):
         """The animated fixture turns a full circle over 121 frames; every frame must be in the file."""

@@ -356,6 +356,7 @@ class GltfCompilerRegressions(TempCase):
 
         # Time-sampled DistantLight: must not crash and must not have 4*pi factor
         dl = UsdLux.DistantLight.Define(stage, "/sun")
+        dl.CreateNormalizeAttr(True)
         dl.CreateIntensityAttr().Set(3.0, 0.0)
         dl.CreateExposureAttr().Set(1.0, 0.0)
         stage.GetRootLayer().Save()

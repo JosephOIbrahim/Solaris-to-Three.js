@@ -20,7 +20,9 @@ translation, and the writer's structural validation catches its own mistakes.
 from __future__ import annotations
 
 from ..inventory import Inventory, animated_attributes, xform_animated
+from ..meshes import stage_time_code
 from ..report import LossItem
+from .shared import stage_items
 
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
 PUNCTUAL = {"SphereLight": "a point light", "DistantLight": "a directional light",
@@ -107,7 +109,7 @@ class GltfProfile:
         kept = [l.path for l in self.inv.lights if l.type in PUNCTUAL]
         if kept:
             items.append(_item("note", "punctual_light", kept,
-                               "a KHR_lights_punctual light; intensity converted to candela"))
+                               "a KHR_lights_punctual light: same brightness, no size or soft shadow"))
         dropped = [f"{l.type} {l.path}" for l in self.inv.lights if l.type not in PUNCTUAL]
         if dropped:
             items.append(_item("changes", "light_dropped", dropped,
@@ -131,7 +133,7 @@ class GltfProfile:
         materialx = [m.path for m in self.inv.materials if m.kind == "materialx"]
         if materialx:
             items.append(_item("changes", "materialx", materialx,
-                               "the UsdPreviewSurface values, else a flat base colour",
+                               "its UsdPreviewSurface, else plain values and image maps; no node graph",
                                "bind a UsdPreviewSurface for glTF, or accept the approximation"))
         other = [m.path for m in self.inv.materials if m.kind == "other"]
         if other:
@@ -151,4 +153,6 @@ class GltfProfile:
     def assess(self, inv: Inventory) -> list[LossItem]:
         self.inv = inv
         items = self._images() + self._geometry() + self._lights() + self._composition()
+        if self.stage is not None:
+            items += stage_items(self.stage, inv, self.name, stage_time_code(self.stage))
         return [i for i in items if i.count]

@@ -22,14 +22,18 @@ import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from pxr import Gf, Usd, UsdGeom, UsdShade
+from pxr import Gf, Usd, UsdGeom
 
+from ..lights import PUNCTUAL, read_light
+from ..meshes import (display_color, is_visible, material_parts, prototype_paths,
+                      prototype_prims, prototype_xform, select_faces, triangulate_corners, under)
+from ..profiles.shared import Ledger, settle
 from ..report import LossReport
+from ..surfaces import losses, read_surface, x3d_maps
 from .base import ExportResult
 
 FORMAT = "x3d"
-IMAGE_TYPES = {".png", ".jpg", ".jpeg"}
-PUNCTUAL = ("SphereLight", "DistantLight", "CylinderLight")
+NOW = Usd.TimeCode.Default()  # static values are read here, falling back to the first time sample
 
 
 def _num(value: float) -> str:
@@ -63,92 +67,11 @@ def _attr_val(attr, tc=None):
     return None
 
 
-def _is_visible(prim) -> bool:
-    return UsdGeom.Imageable(prim).ComputeVisibility(Usd.TimeCode.Default()) != UsdGeom.Tokens.invisible
-
-
-def _prototype_paths(stage: Usd.Stage) -> list[str]:
-    paths: list[str] = []
-    for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
-        if prim.IsA(UsdGeom.PointInstancer):
-            for target in UsdGeom.PointInstancer(prim).GetPrototypesRel().GetTargets():
-                paths.append(str(target))
-    return paths
-
-
-def _appearance(material):
-    """(base colour, metallic, roughness, texture path), read through whichever context answers."""
-    base, metal, rough, texture = (0.8, 0.8, 0.8), 0.0, 0.5, None
-    if material:
-        surface = None
-        for context in (UsdShade.Tokens.universalRenderContext, "mtlx"):
-            try:
-                source = material.ComputeSurfaceSource(context)[0]
-            except Exception:
-                source = None
-            if source and source.GetPrim().IsValid():
-                surface = source
-                break
-        if surface:
-            for field in ("diffuseColor", "base_color", "metallic", "metalness",
-                          "roughness", "specular_roughness"):
-                inp = surface.GetInput(field)
-                value = _attr_val(inp.GetAttr()) if inp else None
-                if value is None:
-                    continue
-                if field in ("diffuseColor", "base_color"):
-                    base = (float(value[0]), float(value[1]), float(value[2]))
-                elif field in ("metallic", "metalness"):
-                    metal = float(value)
-                else:
-                    rough = float(value)
-            for field in ("diffuseColor", "base_color"):
-                inp = surface.GetInput(field)
-                source = inp.GetConnectedSource() if inp else None
-                if not source:
-                    continue
-                shader = UsdShade.Shader(source[0].GetPrim())
-                file_input = shader.GetInput("file")
-                asset = _attr_val(file_input.GetAttr()) if file_input else None
-                if asset and Path(asset.resolvedPath or asset.path).suffix.lower() in IMAGE_TYPES:
-                    texture = Path(asset.resolvedPath or asset.path)
-                    break
-    return base, metal, rough, texture
-
-
-def triangulate(counts, indices) -> list[int]:
-    out, cursor = [], 0
-    for count in counts:
-        face = indices[cursor:cursor + count]
-        cursor += count
-        for i in range(1, count - 1):
-            out += [face[0], face[i], face[i + 1]]
-    return out
-
-
-def triangulate_corners(counts, indices, reverse: bool = False) -> tuple[list[int], list[int], list[int]]:
-    """Fan-triangulate faces, returning (tri_points, tri_corners, tri_faces)."""
-    tri_points, tri_corners, tri_faces = [], [], []
-    cursor = 0
-    for face_idx, count in enumerate(counts):
-        face = indices[cursor:cursor + count]
-        for i in range(1, count - 1):
-            if reverse:
-                tri_points += [face[0], face[i + 1], face[i]]
-                tri_corners += [cursor, cursor + i + 1, cursor + i]
-            else:
-                tri_points += [face[0], face[i], face[i + 1]]
-                tri_corners += [cursor, cursor + i, cursor + i + 1]
-            tri_faces += [face_idx, face_idx, face_idx]
-        cursor += count
-    return tri_points, tri_corners, tri_faces
-
-
-def _uvs(prim, tri_points, tri_corners, tri_faces, point_count):
+def _uvs(prim, tri_points, tri_corners, tri_faces, point_count, uv_name=None):
     """One (u, v) per triangle corner, honoring USD primvar interpolation and indexing."""
     api = UsdGeom.PrimvarsAPI(prim)
     primvar = None
-    for name in ("st", "uv", "uv0", "map1"):
+    for name in ([uv_name] if uv_name else []) + ["st", "uv", "uv0", "map1"]:
         candidate = api.GetPrimvar(name)
         if candidate and candidate.HasValue():
             primvar = candidate
@@ -301,10 +224,6 @@ def _frames(stage) -> tuple[int, int, float, list[int]]:
     return start, end, float(fps), frames
 
 
-def _is_above(parent: str, child: str) -> bool:
-    return child == parent or child.startswith(parent.rstrip("/") + "/")
-
-
 class X3dWriter:
     name = FORMAT
 
@@ -332,23 +251,33 @@ class X3dWriter:
         return Path(out_dir) / f"{name}.x3d"
 
     # -- prims -----------------------------------------------------------------------
-    def _material(self, parent, material, label: str):
-        base, metal, rough, texture = _appearance(material)
+    def _material(self, parent, prim, material, label: str):
+        """An Appearance for one mesh part; returns the UV set its colour map wants."""
+        look = read_surface(material)
+        self.ledger.material(material, losses(look, FORMAT))
+        if material is None:
+            look.base = display_color(prim)[0] or look.base
+        texture = x3d_maps(look)[0].get("color")
         appearance = ET.SubElement(parent, "Appearance")
         # Neutral white baseColor when a baseTexture is attached so USD's unconnected fallback
         # never darkens the texture.
-        effective_base = (1.0, 1.0, 1.0) if texture else base
-        material_node = ET.SubElement(appearance, "PhysicalMaterial", {
+        fields = {
             "DEF": self._def("mat_" + label),
-            "baseColor": _vec(effective_base, 3),
-            "metallic": _num(min(1.0, max(0.0, metal))),
-            "roughness": _num(min(1.0, max(0.0, rough)))})
+            "baseColor": _vec((1.0, 1.0, 1.0) if texture else look.base, 3),
+            "metallic": _num(look.metal),
+            "roughness": _num(look.rough)}
+        if any(look.emissive) and "emissive" not in look.maps:
+            fields["emissiveColor"] = _vec([min(1.0, c) for c in look.emissive], 3)
+        if look.opacity < 1.0 and "opacity" not in look.maps:
+            fields["transparency"] = _num(1.0 - look.opacity)
+        material_node = ET.SubElement(appearance, "PhysicalMaterial", fields)
         if texture:
-            url = self._copy(texture)
-            ET.SubElement(material_node, "ImageTexture", {
-                "containerField": "baseTexture",
-                "url": url})
-        return material_node
+            attrs = {"containerField": "baseTexture", "url": self._copy(texture.path)}
+            for field, mode in zip(("repeatS", "repeatT"), texture.wrap):
+                if mode == "clamp":
+                    attrs[field] = "false"
+            ET.SubElement(material_node, "ImageTexture", attrs)
+        return texture.uv if texture else None
 
     def _copy(self, path: Path) -> str:
         key = path.resolve()
@@ -364,9 +293,20 @@ class X3dWriter:
             self.copied[key] = name
         return self.copied[key]
 
+    def _parts(self, parent, prim, points, whole, label: str, holder: str | None = None):
+        """One Shape per material on the mesh, in a Group named holder when it has to be reused."""
+        parts = [(bound, select_faces(*whole, faces)) for _, bound, faces in material_parts(prim)]
+        parts = [part for part in parts if part[1][0]]
+        if holder and len(parts) > 1:
+            parent = ET.SubElement(parent, "Group", {"DEF": holder})
+        for n, (bound, tris) in enumerate(parts):
+            shape = self._shape(parent, prim, points, *tris, label if n == 0 else f"{label}_{n + 1}", bound)
+        self.ledger.written.add(str(prim.GetPath()))
+        return parent if holder and len(parts) > 1 else (shape if parts else None)
+
     def _shape(self, parent, prim, points, tri_points, tri_corners, tri_faces, label: str, bound):
         shape = ET.SubElement(parent, "Shape")
-        self._material(shape, bound, label)
+        uv_name = self._material(shape, prim, bound, label)
         triangles = [tri_points[i:i + 3] for i in range(0, len(tri_points), 3)]
         # -1 ends each face, not only the last one: a single trailing -1 would read as one polygon
         faces = " ".join(" ".join(str(v) for v in tri) + " -1" for tri in triangles)
@@ -374,7 +314,7 @@ class X3dWriter:
             "coordIndex": faces, "solid": "false", "creaseAngle": "0.5"})
         coordinate = ET.SubElement(face_set, "Coordinate", {
             "point": " ".join(_vec(p, 3) for p in points)})
-        uv = _uvs(prim, tri_points, tri_corners, tri_faces, len(points))
+        uv = _uvs(prim, tri_points, tri_corners, tri_faces, len(points), uv_name)
         if uv:
             ET.SubElement(face_set, "TextureCoordinate", {
                 "point": " ".join(_vec(p, 2) for p in uv)})
@@ -400,6 +340,7 @@ class X3dWriter:
         self.out_dir = out_dir
         self.copied = {}
         self._used_defs = set()
+        self.ledger = Ledger()
         out_dir.mkdir(parents=True, exist_ok=True)
 
         root = ET.Element("X3D", {"profile": "Immersive", "version": "4.0"})
@@ -423,20 +364,20 @@ class X3dWriter:
         self._viewpoint(container, stage, settings)
         self._lights(container, stage)
 
-        proto_paths = _prototype_paths(stage)
+        protos = prototype_paths(stage)
         material_sets = [v for v in inv.variant_sets if v.kind == "material"]
         meshes = [p for p in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies())
                   if p.IsA(UsdGeom.Mesh)
                   and UsdGeom.Imageable(p).ComputePurpose() in ("default", "render")
-                  and _is_visible(p)
-                  and not any(_is_above(proto, str(p.GetPath())) for proto in proto_paths)]
+                  and is_visible(p, NOW)
+                  and not under(p, protos)]
         if material_sets:
             self._variant_switch(container, stage, meshes, material_sets)
         else:
             for prim in meshes:
                 self._mesh(container, prim)
 
-        self._instancers(container, stage)
+        self._instancers(container, stage, protos)
 
         entry = self.entry_file(stage, out_dir)
         ET.indent(root, space="  ")
@@ -448,9 +389,9 @@ class X3dWriter:
             raise RuntimeError("the .x3d failed its own validation: " + "; ".join(problems))
         files = [entry] + [out_dir / name for name in self.copied.values()]
         return ExportResult(FORMAT, entry, files, sum(f.stat().st_size for f in files),
-                            self.report, ok)
+                            settle(self.report, self.ledger, stage, inv, FORMAT, NOW), ok)
 
-    def _mesh(self, parent, prim, material=None, label_suffix=""):
+    def _mesh(self, parent, prim, label_suffix=""):
         mesh = UsdGeom.Mesh(prim)
         counts = _attr_val(mesh.GetFaceVertexCountsAttr())
         indices = _attr_val(mesh.GetFaceVertexIndicesAttr())
@@ -458,18 +399,14 @@ class X3dWriter:
         if not counts or not indices or not points:
             return
         reverse = _attr_val(mesh.GetOrientationAttr()) == UsdGeom.Tokens.leftHanded
-        tri_points, tri_corners, tri_faces = triangulate_corners(counts, indices, reverse=reverse)
-        bound = material or UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
+        whole = triangulate_corners(counts, indices, reverse=reverse, points=points)
         label = _name(prim.GetName()) + label_suffix
         if _animated(prim):
-            self._moving_mesh(parent, prim, points, tri_points, tri_corners, tri_faces,
-                              label, bound, label_suffix)
+            self._moving_mesh(parent, prim, points, whole, label, label_suffix)
         else:
-            self._shape(parent, prim, _world_points(prim, points),
-                        tri_points, tri_corners, tri_faces, label, bound)
+            self._parts(parent, prim, _world_points(prim, points), whole, label)
 
-    def _moving_mesh(self, parent, prim, points, tri_points, tri_corners, tri_faces,
-                     label, bound, label_suffix):
+    def _moving_mesh(self, parent, prim, points, whole, label, label_suffix):
         """A moving prim: its object-space Shape under a DEF'd Transform, then the bake.
 
         The Transform starts at the stage start time so a viewer that has not run the animation
@@ -488,7 +425,7 @@ class X3dWriter:
             transform.set("rotation", f"{_vec(axis, 3)} {_num(angle)}")
         if any(abs(v - 1.0) > 1e-9 for v in at_start["scale"]):
             transform.set("scale", _vec(at_start["scale"], 3))
-        self._shape(transform, prim, points, tri_points, tri_corners, tri_faces, label, bound)
+        self._parts(transform, prim, points, whole, label)
         self._animate(name, start, end, fps, frames, samples)
 
     def _animate(self, node_name, start, end, fps, frames, samples):
@@ -556,31 +493,9 @@ class X3dWriter:
                 else:
                     vset.ClearVariantSelection()
 
-    def _proto_meshes(self, proto):
-        out = []
-        for p in Usd.PrimRange(proto, Usd.TraverseInstanceProxies()):
-            if not p.IsA(UsdGeom.Mesh):
-                continue
-            if UsdGeom.Imageable(p).ComputePurpose() not in ("default", "render"):
-                continue
-            hidden = False
-            cur = p
-            while cur and cur.IsValid():
-                if cur != proto:
-                    vis = cur.GetAttribute("visibility")
-                    if vis and vis.HasAuthoredValue() and vis.Get() == UsdGeom.Tokens.invisible:
-                        hidden = True
-                        break
-                if cur == proto:
-                    break
-                cur = cur.GetParent()
-            if not hidden:
-                out.append(p)
-        return out
-
-    def _instancers(self, scene, stage):
+    def _instancers(self, scene, stage, protos):
         for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
-            if not prim.IsA(UsdGeom.PointInstancer) or not _is_visible(prim):
+            if not prim.IsA(UsdGeom.PointInstancer) or under(prim, protos) or not is_visible(prim, NOW):
                 continue
             instancer = UsdGeom.PointInstancer(prim)
             positions = _attr_val(instancer.GetPositionsAttr())
@@ -612,11 +527,10 @@ class X3dWriter:
                 proto = stage.GetPrimAtPath(prototypes[p_idx])
                 if not proto or not proto.IsValid():
                     continue
-                p_meshes = self._proto_meshes(proto)
                 mesh_entries = []
-                proto_to_world = UsdGeom.Xformable(proto).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-                world_to_proto = proto_to_world.GetInverse()
-                for m_prim in p_meshes:
+                for m_prim in prototype_prims(proto):
+                    if not m_prim.IsA(UsdGeom.Mesh):
+                        continue  # reported by the profile
                     mesh = UsdGeom.Mesh(m_prim)
                     counts = _attr_val(mesh.GetFaceVertexCountsAttr())
                     indices = _attr_val(mesh.GetFaceVertexIndicesAttr())
@@ -624,15 +538,12 @@ class X3dWriter:
                     if not counts or not indices or not points:
                         continue
                     reverse = _attr_val(mesh.GetOrientationAttr()) == UsdGeom.Tokens.leftHanded
-                    tri_points, tri_corners, tri_faces = triangulate_corners(counts, indices, reverse=reverse)
-                    if m_prim == proto:
-                        rel_pts = [Gf.Vec3d(pt[0], pt[1], pt[2]) for pt in points]
-                    else:
-                        p_to_proto = (UsdGeom.Xformable(m_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
-                                      * world_to_proto)
-                        rel_pts = [p_to_proto.Transform(Gf.Vec3d(pt[0], pt[1], pt[2])) for pt in points]
-                    bound = UsdShade.MaterialBindingAPI(m_prim).ComputeBoundMaterial()[0]
-                    mesh_entries.append((m_prim, rel_pts, tri_points, tri_corners, tri_faces, bound))
+                    whole = triangulate_corners(counts, indices, reverse=reverse, points=points)
+                    rel_pts = [Gf.Vec3d(pt[0], pt[1], pt[2]) for pt in points]
+                    xform = prototype_xform(m_prim, proto, NOW)
+                    if xform is not None:
+                        rel_pts = [xform.Transform(pt) for pt in rel_pts]
+                    mesh_entries.append((m_prim, rel_pts, whole))
                 if not mesh_entries:
                     continue
                 if holder is None:
@@ -641,16 +552,13 @@ class X3dWriter:
                         "whichChoice": "-1"})
                 proto_def = self._def("proto_" + proto.GetName())
                 if len(mesh_entries) == 1:
-                    m_prim, rel_pts, tri_points, tri_corners, tri_faces, bound = mesh_entries[0]
-                    shape = self._shape(holder, m_prim, rel_pts, tri_points, tri_corners,
-                                        tri_faces, proto_def, bound)
-                    shape.set("DEF", proto_def)
-                    proto_defs[p_idx] = ("Shape", proto_def)
+                    made = self._parts(holder, *mesh_entries[0], proto_def, holder=proto_def)
+                    made.set("DEF", proto_def)
+                    proto_defs[p_idx] = (made.tag, proto_def)
                 else:
                     group = ET.SubElement(holder, "Group", {"DEF": proto_def})
-                    for idx_m, (m_prim, rel_pts, tri_points, tri_corners, tri_faces, bound) in enumerate(mesh_entries):
-                        self._shape(group, m_prim, rel_pts, tri_points, tri_corners,
-                                    tri_faces, f"{proto_def}_{idx_m}", bound)
+                    for idx_m, entry in enumerate(mesh_entries):
+                        self._parts(group, *entry, f"{proto_def}_{idx_m}")
                     proto_defs[p_idx] = ("Group", proto_def)
 
             if not proto_defs:
@@ -735,16 +643,10 @@ class X3dWriter:
     def _lights(self, scene, stage):
         for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
             kind = prim.GetTypeName()
-            if kind not in PUNCTUAL or not _is_visible(prim):
+            if kind not in PUNCTUAL or not is_visible(prim, NOW):
                 continue
-            lumens = _attr_val(prim.GetAttribute("inputs:intensity"))
-            lumens = 1.0 if lumens is None else float(lumens)
-            stops = _attr_val(prim.GetAttribute("inputs:exposure"))
-            stops = 0.0 if stops is None else float(stops)
-            c = _attr_val(prim.GetAttribute("inputs:color"))
-            c = (1.0, 1.0, 1.0) if c is None else c
-            common = {"color": _vec(c, 3), "intensity": _num(lumens * (2 ** stops)),
-                      "global": "true"}
+            light = read_light(prim)
+            common = {"color": _vec(light.color, 3), "intensity": _num(light.strength), "global": "true"}
             xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
             if kind == "DistantLight":
                 direction = xform.TransformDir(Gf.Vec3d(0, 0, -1)).GetNormalized()

@@ -600,7 +600,8 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
 # current time sample, so both profiles report it. ValueMightBeTimeVarying() is USD's own cheap
 # check: no frame is sampled, and it is conservative (true for time samples or a value clip).
 
-NON_TRANSFORM_ATTRIBUTES = ("points", "positions", "visibility")
+NON_TRANSFORM_ATTRIBUTES = ("points", "positions", "orientations", "scales", "protoIndices", "invisibleIds",
+                            "visibility", "focalLength", "horizontalAperture", "verticalAperture")
 
 
 def _animated_attribute(prim) -> bool:
@@ -608,7 +609,7 @@ def _animated_attribute(prim) -> bool:
         attr = prim.GetAttribute(name)
         if attr and attr.ValueMightBeTimeVarying():
             return True
-    if prim.IsA(UsdShade.Shader):
+    if prim.IsA(UsdShade.Shader) or prim.HasAPI(UsdLux.LightAPI):
         return any(a.GetName().startswith("inputs:") and a.ValueMightBeTimeVarying()
                    for a in prim.GetAttributes())
     return False
