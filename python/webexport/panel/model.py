@@ -366,11 +366,11 @@ def build_stylesheet(scale: float = 1.0) -> str:
         return f"{max(1, round(n * scale))}px"
 
     return f"""
-    QWidget#WebExportPanel, QWidget#Body, QScrollArea {{ background: {p['ground']}; border: none; }}
-    QWidget#WebExportPanel QLabel {{ background: transparent; color: {p['text']}; font-size: {px(13)}; }}
-    QWidget#WebExportPanel QLabel#Head {{ color: {p['bright']}; font-size: {px(34)}; font-weight: 600; }}
-    QWidget#WebExportPanel QLabel#Sub {{ font-size: {px(14)}; }}
-    QWidget#WebExportPanel QLabel#Quiet {{ color: {p['muted']}; font-size: {px(12)}; }}
+    QWidget#WebExportPages, QWidget#Body, QScrollArea {{ background: {p['ground']}; border: none; }}
+    QWidget#WebExportPages QLabel {{ background: transparent; color: {p['text']}; font-size: {px(13)}; }}
+    QWidget#WebExportPages QLabel#Head {{ color: {p['bright']}; font-size: {px(34)}; font-weight: 600; }}
+    QWidget#WebExportPages QLabel#Sub {{ font-size: {px(14)}; }}
+    QWidget#WebExportPages QLabel#Quiet {{ color: {p['muted']}; font-size: {px(12)}; }}
     QFrame#Rule {{ background: {p['line']}; border: none; max-height: 1px; min-height: 1px; }}
     QPushButton#Thing {{
         background: transparent; border: none; padding: 0; text-align: left;
@@ -395,10 +395,10 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QPushButton#Action:hover, QToolButton#Action:hover {{ border-color: {p['bright']}; color: {p['bright']}; }}
     QPushButton#Action:focus, QToolButton#Action:focus {{ border-color: {p['bright']}; }}
     QPushButton#Action:disabled {{ color: {p['faint']}; border-color: {p['line']}; }}
-    QPushButton#Action[primary="true"] {{
+    QPushButton#Action:default {{
         background: {p['bright']}; color: {p['field']}; border-color: {p['bright']}; font-weight: 600;
     }}
-    QScrollBar:vertical {{ background: transparent; width: {px(10)}; margin: 0; }}
+    QScrollBar:vertical {{ background: {p['ground']}; width: {px(10)}; margin: 0; }}
     QScrollBar::handle:vertical {{ background: {p['edge']}; border-radius: {px(3)}; margin: 0 {px(2)}; min-height: {px(30)}; }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
@@ -407,10 +407,10 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QMenu::item {{ padding: {px(6)} {px(40)} {px(6)} {px(18)}; }}
     QMenu::item:selected {{ background: {p['bright']}; color: {p['field']}; }}
     QMenu::separator {{ height: 1px; background: {p['line']}; margin: {px(5)} 0; }}
-    QWidget#WebExportPanel QLineEdit, QWidget#WebExportPanel QDoubleSpinBox {{
+    QWidget#WebExportPages QLineEdit, QWidget#WebExportPages QDoubleSpinBox {{
         background: {p['field']}; color: {p['text']}; border: 1px solid {p['line']};
         border-radius: {px(2)}; padding: {px(5)} {px(7)}; font-size: {px(13)};
     }}
-    QWidget#WebExportPanel QLineEdit:focus, QWidget#WebExportPanel QDoubleSpinBox:focus {{ border-color: {p['muted']}; }}
-    QWidget#WebExportPanel QCheckBox {{ color: {p['text']}; font-size: {px(13)}; spacing: {px(7)}; }}
+    QWidget#WebExportPages QLineEdit:focus, QWidget#WebExportPages QDoubleSpinBox:focus {{ border-color: {p['muted']}; }}
+    QWidget#WebExportPages QCheckBox {{ background: transparent; color: {p['text']}; font-size: {px(13)}; spacing: {px(7)}; }}
     """

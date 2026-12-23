@@ -168,7 +168,7 @@ class PanelModelTests(unittest.TestCase):
                 imported.add(node.module.split(".", 1)[0])
         self.assertTrue(imported.isdisjoint({"hou", "PySide6", "PySide2", "PyQt5", "PyQt6"}), imported)
         self.assertNotIn("webexport.panel.widget", sys.modules)
-        self.assertIn("QWidget#WebExportPanel", panel.build_stylesheet())
+        self.assertIn("QWidget#WebExportPages", panel.build_stylesheet())
 
         r_usd = LossReport.from_items("usd_folder", [
             LossItem("note", "dome_light", 1, ["/lights/dome"], "becomes environment"),

@@ -118,6 +118,21 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(node.parm("check_message").eval(), "Fix 6 things first. Every format is held back.")
         self.assertFalse(self.out.exists())
 
+    def test_the_look_survives_houdinis_style_sheet_on_the_root(self):
+        self.panel.set_target_node(self.export_node(), auto_check=True)
+        self.panel.setStyleSheet("QLabel { font-size: 12px; } QWidget { color: red; }")  # what Houdini does
+        self.panel.show()
+        QtWidgets.QApplication.processEvents()
+        head, sub = self.panel.head_label, self.panel.sub_label
+        self.assertGreater(head.fontInfo().pixelSize(), 2 * sub.fontInfo().pixelSize())
+        self.assertEqual([b.text() for b in (self.panel.btn_check, self.panel.btn_export, self.panel.btn_preview)
+                          if b.isDefault()], ["Export"])
+
+    def test_no_python_reference_to_a_qt_style(self):
+        # Qt deletes a style when a host changes its sheet; a Python wrapper left behind crashes Houdini
+        source = (Path(self.widget.__file__)).read_text(encoding="utf-8")
+        self.assertNotRegex(source, r"\.style\(\)\.")
+
     def test_a_prim_row_selects_in_the_network_and_a_file_row_copies(self):
         self.panel.set_target_node(self.export_node(DIRTY), auto_check=True)
         by_name = {f.things[0]: f for f in self.panel._snapshot.findings if f.severity == "blocks"}

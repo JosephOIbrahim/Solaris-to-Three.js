@@ -125,6 +125,12 @@ class _Mark(QtWidgets.QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         paint = QtGui.QPainter(self)
+        try:
+            self._draw(paint)
+        finally:
+            paint.end()  # a painter that outlives its paint event takes the application with it
+
+    def _draw(self, paint: QtGui.QPainter) -> None:
         paint.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         box = QtCore.QRectF(0, 0, self._size, self._size)
         box.moveCenter(QtCore.QRectF(self.rect()).center())
@@ -152,7 +158,6 @@ class WebExportPanel(QtWidgets.QWidget):
         self.setWindowTitle("Web Export")
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
         self._scale = _ui_scale()
-        self.setStyleSheet(build_stylesheet(self._scale))
 
         self._pane_tab = pane_tab
         self._node = None
@@ -176,10 +181,16 @@ class WebExportPanel(QtWidgets.QWidget):
     def _build_ui(self) -> None:
         self.pages = QtWidgets.QStackedWidget()
         self.report_page = QtWidgets.QWidget()
+        self.report_page.setObjectName("Body")
         self.pages.addWidget(self.report_page)
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self.pages)
+        # On the pages, not on self: Houdini puts its own style sheet on an interface's root widget, over
+        # whatever was there, and a child's sheet wins over its parent's.
+        self.pages.setObjectName("WebExportPages")
+        self.pages.setAttribute(QtCore.Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.pages.setStyleSheet(build_stylesheet(self._scale))
 
         root = QtWidgets.QVBoxLayout(self.report_page)
         root.setContentsMargins(*[self._px(n) for n in (20, 14, 20, 14)])
@@ -265,6 +276,7 @@ class WebExportPanel(QtWidgets.QWidget):
             changed.connect(lambda *_args, name=name, read=read: self._push(name, read()))
 
         box = QtWidgets.QWidget()
+        box.setObjectName("Body")
         box.setVisible(False)
         form = QtWidgets.QFormLayout(box)
         form.setContentsMargins(0, 0, 0, self._px(12))
@@ -593,6 +605,7 @@ class WebExportPanel(QtWidgets.QWidget):
             except Exception:  # not shipped, or it refuses to start in this session
                 return False
             self.preview_page = QtWidgets.QWidget()
+            self.preview_page.setObjectName("Body")
             col = QtWidgets.QVBoxLayout(self.preview_page)
             col.setContentsMargins(0, 0, 0, 0)
             col.setSpacing(0)
@@ -657,9 +670,9 @@ class WebExportPanel(QtWidgets.QWidget):
                  self.btn_export if snapshot.cards and ready and not snapshot.error else self.btn_check)
         self.btn_check.setText("Check again" if snapshot.cards else "Check")
         for button in (self.btn_check, self.btn_export, self.btn_preview):
-            button.setProperty("primary", button is first)
-            button.style().unpolish(button)
-            button.style().polish(button)
+            # Default: the one to press next. Its own state restyles it. Never take button.style() here: Python then holds a style
+            # that Qt deletes when Houdini restyles its windows.
+            button.setDefault(button is first)
         self._set_status(f"Checked at {datetime.now():%H:%M}" if snapshot.cards else "")
 
     def _draw_rows(self) -> None:
@@ -796,8 +809,10 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
     if iface is None:
         return None
     tab = None
-    for kind in (hou.paneTabType.SceneGraphTree, hou.paneTabType.Parm):
-        beside = next((t for t in tabs if t.type() == kind and t.pane() is not None), None)
+    # The Solaris desktop's scene graph calls itself a DetailsView. Parameters come last, so they stay in view.
+    for name in ("SceneGraphTree", "DetailsView", "Parm"):
+        kind = getattr(hou.paneTabType, name, None)
+        beside = next((t for t in tabs if kind is not None and t.type() == kind and t.pane() is not None), None)
         if beside is not None:
             tab = beside.pane().createTab(hou.paneTabType.PythonPanel)
             break
@@ -806,8 +821,6 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
         window.setSize((620, 820))
         window.setName("Web Export")
         tab = window.paneTabs()[0]
-    if hasattr(tab, "showToolbar"):
-        tab.showToolbar(False)
     tab.setActiveInterface(iface)
     tab.setIsCurrentTab()
     # Houdini may build the widget a moment later; then the panel that just came up is the one

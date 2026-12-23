@@ -35,6 +35,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Fixed
 
+- The panel keeps no Python reference to a Qt style, and ends every painter: both are ways a panel can crash Houdini. Its look sits on a child widget, because Houdini puts its own style sheet on the root, which made the headline as small as the text.
 - Clicking a prim in the panel now selects it. It called a scene graph method Houdini does not have, so it only copied the path.
 - The panel kept the last node's report on screen after you selected another node, and rewrote every parameter on any edit, which reverted edits made on the node and replaced expressions.
 - **Check** no longer fills the undo history.
