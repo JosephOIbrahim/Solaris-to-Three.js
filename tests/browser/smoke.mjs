@@ -2,6 +2,7 @@
 //   npm start   (in another terminal)   then   npm run test:browser
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
+import { launchOptions, renderer, rendererCheck } from "./gpu.mjs";
 import { DOME_ROTATE_Y, sunDirection } from "./sun.mjs";
 import { fileURLToPath } from "node:url"; // .pathname breaks on Windows (/C:/...)
 const { chromium } = createRequire(import.meta.url)("playwright"); // a local or global Playwright with Chromium installed
@@ -11,9 +12,8 @@ const BASE = `${process.env.BASE || "http://127.0.0.1:5180/"}?three=${THREE}`;
 const OUT = fileURLToPath(new URL(`../../shots/${THREE}/`, import.meta.url));
 await mkdir(OUT, { recursive: true });
 
-const browser = await chromium.launch({
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-});
+const browser = await chromium.launch(launchOptions);
+const drawnBy = await renderer(browser);
 const logs = [];
 async function open(viewport) {
   const page = await browser.newPage({ viewport });
@@ -137,6 +137,7 @@ console.log([...new Set(logs.filter((l) => /\[(warning|error|pageerror)\]/.test(
 
 // Pass/fail: what has to hold on the fixture stage for the pipeline to count as working.
 const checks = [
+  rendererCheck(drawnBy),
   ["page is cross-origin isolated (COOP/COEP)", report.isolated === true],
   ["stage composed and drew", report.ready === true],
   ["no page errors", report.errors.length === 0],

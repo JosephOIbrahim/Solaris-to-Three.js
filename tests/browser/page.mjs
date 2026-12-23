@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { launchOptions, renderer, rendererCheck } from "./gpu.mjs";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -39,10 +40,8 @@ const server = createServer(async (req, res) => {
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME || undefined,
-  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-});
+const browser = await chromium.launch(launchOptions);
+const drawnBy = await renderer(browser);
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 const requests = [], problems = [];
 await page.route("**/*", (route) => {
@@ -134,6 +133,7 @@ server.close();
 const outside = requests.filter((u) => !u.startsWith(origin) && !u.startsWith("blob:") && !u.startsWith("data:"));
 const distinct = new Set(Object.values(shots).map(String)).size;
 const checks = [
+  rendererCheck(drawnBy),
   [`no request leaves the folder (${requests.length} requests, ${outside.length} outside)`, outside.length === 0],
   ["nothing from Needle is loaded", !requests.some((u) => /needle/i.test(u))],
   [`no errors or warnings ${problems.join(" | ")}`, problems.length === 0],
