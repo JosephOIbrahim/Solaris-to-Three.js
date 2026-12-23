@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
 try:
-    from pxr import Usd, UsdGeom, UsdShade
+    from pxr import Sdf, Usd, UsdGeom, UsdShade
 except ImportError as exc:
     raise unittest.SkipTest("pxr is not installed (pip install usd-core)") from exc
 
@@ -76,6 +76,20 @@ class RendererSurfaceTest(unittest.TestCase):
                          ("changes", ["/scene/glass0"], {"gltf", "x3d", "usdz"}))
         folder = api.check(live, ["usd_folder"], jev_on=False)[0]
         self.assertIn("PxrSurface", [e for i in folder.items if i.severity == "changes" for e in i.examples])
+
+    def test_a_replaced_shader_is_not_also_called_grey(self):
+        """The USD folder shows the stand-in, so nobody has to check the RenderMan nodes behind it."""
+        live = stage("", "ri")
+        pattern = UsdShade.Shader.Define(live, "/scene/glass0/pattern")
+        pattern.CreateIdAttr("PxrFractal")
+        surface = UsdShade.Shader.Get(live, "/scene/glass0/ri")
+        surface.CreateInput("color", Sdf.ValueTypeNames.Color3f).ConnectToSource(pattern.ConnectableAPI(), "out")
+        report = api.check(live, ["usd_folder"], jev_on=False)[0]
+        self.assertEqual([i.feature for i in report.items if i.severity == "changes"], ["renderer_surface"])
+        UsdShade.Material.Get(live, "/scene/glass0").GetSurfaceOutput().ClearSources()  # no stand-in left
+        report = api.check(live, ["usd_folder"], jev_on=False)[0]
+        self.assertNotIn("renderer_surface", [i.feature for i in report.items])
+        self.assertIn("PxrFractal", [e for i in report.items for e in i.examples])
 
     def test_nothing_is_lost_when_the_web_reads_the_same_shader(self):
         for contexts, shared in ((("",), False), (("mtlx",), False), (("", "ri"), True)):

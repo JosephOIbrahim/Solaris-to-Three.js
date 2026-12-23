@@ -13,7 +13,7 @@ import json
 import re
 from typing import Any, Iterable
 
-from ..findings import Finding, group
+from ..findings import LOOK, Finding, changed_look, group
 from ..report import LossItem, LossReport
 
 # Houdini's own dark greys, so the panel reads as part of the desktop. Colour means one thing each:
@@ -278,6 +278,15 @@ def _names(formats: list[str]) -> str:
     return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
 
 
+def _look(findings: list[Finding]) -> str:
+    """What changes the whole picture, as "76 of 82 materials show a stand-in and every light loses its
+    linking", or "" when nothing does."""
+    said = [f"every {LOOK[topic][0]}" if n == of else f"{n:,} of {of:,} {LOOK[topic][1]}"
+            for topic, n, of in changed_look(findings)]
+    text = f"{', '.join(said[:-1])} and {said[-1]}" if len(said) > 1 else "".join(said)
+    return text[:1].upper() + text[1:]
+
+
 def answer(findings: list[Finding], reports: Iterable) -> tuple[str, str]:
     """What the checks said, before any export: the panel's headline and the node's own message.
 
@@ -288,13 +297,19 @@ def answer(findings: list[Finding], reports: Iterable) -> tuple[str, str]:
     clear = [r.format for r in reports if r.verdict != "FIX FIRST"]
     blocks = sum(f.severity == "blocks" for f in findings)
     changes = sum(f.severity == "changes" for f in findings)
+    look = _look(findings)
     if blocks:
-        if clear:
+        if clear and look:
+            sub = (f"{_names(held)} {'is' if len(held) == 1 else 'are'} held back. "
+                   f"{_names(clear)} can be exported, but will not look like your render.")
+        elif clear:
             sub = (f"{_names(held)} {'is' if len(held) == 1 else 'are'} held back. "
                    f"{_names(clear)} can be exported.")
         else:
             sub = (f"{_names(held)} is held back." if len(held) == 1 else "Every format is held back.")
         return f"Fix {_count(blocks)} first.", sub
+    if look:
+        return "Expect a different look.", f"{look}. You can still export."
     if changes:
         sub = f"{_count(changes)} will look different from your render"
         return "Ready to export.", sub + (", depending on the format." if len(reports) > 1 else ".")
@@ -332,6 +347,8 @@ def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
         if held:
             blocks = sum(f.severity == "blocks" for f in snapshot.findings)
             sub += f" {_names(held)} {'was' if len(held) == 1 else 'were'} held back: fix {_count(blocks)}."
+        elif _look(snapshot.findings):
+            sub += f" Expect a different look: {_look(snapshot.findings)[:1].lower()}{_look(snapshot.findings)[1:]}."
         return ("Exported, with a problem." if failed else "Exported."), sub
     return answer(snapshot.findings, snapshot.cards)
 

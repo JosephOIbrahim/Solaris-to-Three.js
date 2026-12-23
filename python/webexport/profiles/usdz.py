@@ -47,9 +47,9 @@ QUICKLOOK_IGNORES = {"RectLight", "DiskLight", "DomeLight", "DomeLight_1", "Geom
 PUNCTUAL = {"SphereLight", "DistantLight", "CylinderLight"}
 
 
-def _item(severity, feature, paths, becomes, fix=None) -> LossItem:
+def _item(severity, feature, paths, becomes, fix=None, of=None) -> LossItem:
     paths = [p for p in paths if p]
-    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix)
+    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix, of)
 
 
 def _kept(inv: Inventory) -> list[LossItem]:
@@ -99,7 +99,7 @@ def _quicklook(inv: Inventory) -> list[LossItem]:
         items.append(_item("changes", "shader_not_read", other,
                            "kept, but Quick Look draws UsdPreviewSurface only; this falls back "
                            "to the default surface",
-                           "add a UsdPreviewSurface to the material"))
+                           "add a UsdPreviewSurface to the material", len(inv.materials)))
     ignored = [f"{l.type} {l.path}" for l in inv.lights if l.type in QUICKLOOK_IGNORES]
     if ignored:
         items.append(_item("changes", "light_not_read", ignored,

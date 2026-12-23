@@ -17,9 +17,9 @@ from ..surfaces import losses, read_surface
 NAMES = {"gltf": "glTF", "x3d": "X3D"}
 
 
-def _item(severity, feature, paths, becomes, fix=None) -> LossItem:
+def _item(severity, feature, paths, becomes, fix=None, of=None) -> LossItem:
     paths = list(paths)
-    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix)
+    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix, of)
 
 
 def _lines(lost: dict[str, list[str]]) -> list[str]:
@@ -64,15 +64,15 @@ def left_behind_items(inv: Inventory) -> list[LossItem]:
                              "Check that it looks right", []).append(m.path)
     becomes = "the stand-in beside it; refraction and other effects only the renderer has are not carried over"
     many = sum(map(len, found.values())) > ROWS
-    return [_item("changes", "renderer_surface", paths, becomes, say)
+    return [_item("changes", "renderer_surface", paths, becomes, say, len(inv.materials))
             for say, materials in found.items() for paths in ([materials] if many else [[p] for p in materials])]
 
 
-def linked_items(stage: Usd.Stage, lights) -> list[LossItem]:
+def linked_items(stage: Usd.Stage, lights: list) -> list[LossItem]:
     """Lights Houdini aims at some objects only: a browser has no such links."""
     linked = [light.path for light in lights if light_linked(stage.GetPrimAtPath(light.path))]
     return [_item("changes", "light_linking", linked, "left out; every light hits every object",
-                  "expect it brighter: lower the exposure, or export with fewer lights")] if linked else []
+                  "expect it brighter: lower the exposure, or export with fewer lights", len(lights))] if linked else []
 
 
 def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> list[LossItem]:
@@ -137,7 +137,7 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
             if names:
                 shaped[light.path] = names
     if shaped:
-        items.append(_item("changes", "light_shaping", _lines(shaped), "left out; the light shines unshaped"))
+        items.append(_item("changes", "light_shaping", _lines(shaped), "the light shines unshaped"))
     kinds = PUNCTUAL if fmt == "x3d" else (*PUNCTUAL, *AREA, "DomeLight", "DomeLight_1")
     return items + linked_items(stage, [light for light in inv.lights if light.type in kinds])
 

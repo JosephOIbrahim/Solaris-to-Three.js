@@ -18,6 +18,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own, and is no longer in the pane tab menus: docking a Python Panel has crashed Houdini 22.0.508.
 - **Preview from any output folder**, with no Node.js, in your browser: `webexport.preview` serves the export folder to this machine only.
 - **Check and Export show their progress and stop on Esc**, in Houdini's own progress window, from the panel and the node. A stopped Check keeps the last answer. A stopped Export never leaves a format half written.
+- **The headline says when the look is gone.** Once half of the materials show a stand-in, or half of the lights lose their linking, it reads "Expect a different look." and says how many. What changes the picture most comes first, and a row about many things counts them ("76 of 82 materials") instead of naming one path.
 - **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
 - `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.
 - `npm run test:houdini`, which tests this checkout in the Houdini on this machine with one command: the Web Export node in all four formats, a Karma scene from Houdini to the three.js page, and the Hydra viewer. `-- --gui` adds a real Houdini window, `-- --hip shot.hip` tests your own scene. The browser tests draw on the graphics card with `GPU=1`, and fail if they fall back to software.
@@ -55,7 +56,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Check names lights that are linked to some objects only, and light filters. The page has neither, so a linked scene comes out brighter.
 - Check counts, and holds back on, only the textures the export reads. A RenderMan texture beside a UsdPreviewSurface no longer blocks glTF or X3D.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
-- **A renderer's own material was left behind without a word.** A material with a RenderMan, Arnold or other renderer surface beside a UsdPreviewSurface or MaterialX one now has its own line in every format's report, naming what is lost and what is shown instead. It is a note to check, not a block.
+- **A renderer's own material was left behind without a word.** A material with a RenderMan, Arnold or other renderer surface beside a UsdPreviewSurface or MaterialX one now has its own line in every format's report, naming what is lost and what is shown instead. It is a note to check, not a block. The USD Folder no longer also calls that renderer's shader grey.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
 - Point lights ignored the stage's units: a lamp in a centimetre stage was 10,000 times too bright. Normalized sphere and cylinder lights, and distant lights that are not normalized, now match the Hydra viewer's numbers.

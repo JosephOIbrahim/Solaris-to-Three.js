@@ -80,6 +80,22 @@ TITLES = {
     "shear": "Sheared transform",
 }
 
+# topic -> what its things are, for a row about many of them. A file is always named.
+NOUNS = {
+    **dict.fromkeys(("renderer_surface", "shader_not_read", "materialx", "material_input"), "materials"),
+    **dict.fromkeys(("area_light", "approximated_light", "ignored_light", "light_dropped", "light_not_read",
+                     "light_shaping", "light_linking", "rect_light", "disk_light", "punctual_light"), "lights"),
+    **dict.fromkeys(("subdivision", "unbound_mesh", "no_uv", "materialx_no_uv", "skinning", "display_color"), "meshes"),
+    **dict.fromkeys(("not_a_mesh", "untested_prim_type", "one_frame", "animated_attribute"), "objects"),
+}
+# topic -> what it does to the picture. Said in the headline once it holds for half of the scene's
+# materials or lights: past that, a list of small differences would hide that the look is gone.
+LOOK = {
+    "shader_not_read": ("material can't be read", "materials can't be read"),
+    "renderer_surface": ("material shows a stand-in", "materials show a stand-in"),
+    "light_linking": ("light loses its linking", "lights lose their linking"),
+}
+
 _ERROR_ASSET = re.compile(r"@([^@]+)@")
 _TYPED_PATH = re.compile(r"^[A-Za-z]\w* (/.*)$")  # "RectLight /lights/key"
 
@@ -97,6 +113,19 @@ class Finding:
     @property
     def title(self) -> str:
         return TITLES.get(self.topic) or self.topic.replace("_", " ").capitalize()
+
+    @property
+    def of(self) -> int | None:
+        """How many things of this kind the scene has, when the formats say."""
+        return max((i.of for i in self.formats.values() if i.of), default=None)
+
+    @property
+    def name(self) -> str:
+        """What the row is about: the thing itself, or "76 of 82 materials" when a list would not help."""
+        noun = NOUNS.get(self.topic)
+        if noun and self.count > 3:
+            return f"{self.count:,} of {self.of:,} {noun}" if self.of else f"{self.count:,} {noun}"
+        return ""
 
     @property
     def fixes(self) -> dict[str, list[str]]:
@@ -141,4 +170,19 @@ def group(reports: Iterable[LossReport]) -> list[Finding]:
             f.formats[report.format] = item
             if SEVERITIES.index(item.severity) < SEVERITIES.index(f.severity):
                 f.severity = item.severity
-    return sorted(found.values(), key=lambda f: (SEVERITIES.index(f.severity), -len(f.formats)))
+    first = [topic for topic, _n, _of in changed_look(found.values())]  # what changes the picture most leads
+    return sorted(found.values(), key=lambda f: (SEVERITIES.index(f.severity),
+                                                 first.index(f.topic) if f.topic in first else len(first),
+                                                 -len(f.formats)))
+
+
+def changed_look(findings: Iterable[Finding]) -> list[tuple[str, int, int]]:
+    """(topic, how many, of how many) for each LOOK topic that holds for at least half of the scene."""
+    found = list(findings)
+    out = []
+    for topic in LOOK:
+        mine = [f for f in found if f.topic == topic and f.of]
+        count, of = sum(f.count for f in mine), max((f.of for f in mine), default=0)
+        if of and count * 2 >= of:
+            out.append((topic, min(count, of), of))
+    return out

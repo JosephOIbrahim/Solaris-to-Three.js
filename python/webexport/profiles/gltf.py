@@ -28,9 +28,9 @@ from .shared import left_behind_items, one_frame_items, stage_items
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
 
 
-def _item(severity, feature, paths, becomes, fix=None) -> LossItem:
+def _item(severity, feature, paths, becomes, fix=None, of=None) -> LossItem:
     paths = [p for p in paths if p]
-    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix)
+    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix, of)
 
 
 class GltfProfile:
@@ -174,7 +174,7 @@ class GltfProfile:
         if other:
             items.append(_item("changes", "shader_not_read", other,
                                "renderer-specific or unbound shader falls back to default colour",
-                               "add a UsdPreviewSurface to the material"))
+                               "add a UsdPreviewSurface to the material", len(self.inv.materials)))
         parts = []
         if self.inv.up_axis and self.inv.up_axis.upper() != "Y":
             parts.append(f"{self.inv.up_axis}-up rotated to Y-up")

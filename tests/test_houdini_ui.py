@@ -229,6 +229,22 @@ class PanelWordsTests(unittest.TestCase):
         reports = [LossReport.from_items(f, [LossItem(*i) for i in items]) for f, *items in formats]
         return panel.build_snapshot(node_path="/stage/x", reports=reports, results=results)
 
+    def test_the_headline_says_when_the_look_is_gone(self):
+        def stand_in(n, of, *more):
+            item = LossItem("changes", "renderer_surface", n, ["/m/a"], "", "check it", of)
+            return panel.build_snapshot(reports=[LossReport.from_items("gltf", [LossItem("changes", "subdivision", 177, ["/g/a"]), item, *more])])
+        linked = LossItem("changes", "light_linking", 35, ["/l/key"], "", None, 35)
+        shot = stand_in(76, 82, linked)
+        self.assertEqual(panel.headline(shot), ("Expect a different look.", "76 of 82 materials show a stand-in and every "
+                                                "light loses its linking. You can still export."))
+        self.assertEqual([f.name for f in shot.findings], ["76 of 82 materials", "35 of 35 lights", "177 meshes"])
+        self.assertEqual(panel.headline(stand_in(3, 82))[0], "Ready to export.")  # a few of many is one difference among others
+        self.assertEqual(stand_in(3, 82).findings[-1].name, "")  # few enough to name
+        held = panel.build_snapshot(reports=[LossReport.from_items("usd_folder", [LossItem(*self.BLOCK)]), shot.reports[0]])
+        self.assertIn("will not look like your render", panel.headline(held)[1])
+        self.assertEqual(LossReport.from_json(shot.reports[0].to_json()), shot.reports[0])
+        self.assertIn("76 of 82", shot.reports[0].render_text())
+
     def test_headline_for_each_state(self):
         say = panel.headline
         self.assertEqual(say(panel.PanelSnapshot())[0], "Not checked yet.")

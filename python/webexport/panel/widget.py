@@ -684,11 +684,12 @@ class WebExportPanel(QtWidgets.QWidget):
         words = QtWidgets.QVBoxLayout()
         words.setSpacing(self._px(1))
         if finding.things:
-            name = short_name(finding.things[0])
-            if finding.count > 1:
+            name = finding.name or short_name(finding.things[0])
+            if finding.count > 1 and not finding.name:
                 name += f"  and {finding.count - 1} more"
             prims = [p for p in map(prim_path, finding.things) if p]
-            tip = "\n".join([*finding.things, "", "Click to select in the scene graph." if prims else "Click to copy the path."])
+            more = [f"and {finding.count - len(finding.things):,} more"] if finding.count > len(finding.things) else []
+            tip = "\n".join([*finding.things, *more, "", "Click to select in the scene graph." if prims else "Click to copy the path."])
             # "&" marks a shortcut in a button's text, so a name that holds one needs two
             words.addWidget(_button(name.replace("&", "&&"), "Thing", lambda f=finding: self._pick(f), tip),
                             0, QtCore.Qt.AlignmentFlag.AlignLeft)

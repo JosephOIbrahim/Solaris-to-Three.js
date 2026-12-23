@@ -28,9 +28,9 @@ PUNCTUAL = {"SphereLight": "a point light", "DistantLight": "a directional light
 NO_EQUIVALENT = {"RectLight", "DiskLight", "DomeLight", "DomeLight_1", "GeometryLight", "MeshLight"}
 
 
-def _item(severity, feature, paths, becomes, fix=None) -> LossItem:
+def _item(severity, feature, paths, becomes, fix=None, of=None) -> LossItem:
     paths = [p for p in paths if p]
-    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix)
+    return LossItem(severity, feature, len(paths), paths[:3], becomes, fix, of)
 
 
 class X3dProfile:
@@ -151,7 +151,7 @@ class X3dProfile:
         if other:
             items.append(_item("changes", "shader_not_read", other,
                                "renderer-specific or unbound shader falls back to default colour",
-                               "add a UsdPreviewSurface to the material"))
+                               "add a UsdPreviewSurface to the material", len(self.inv.materials)))
         parts = []
         if self.inv.up_axis and self.inv.up_axis.upper() != "Y":
             parts.append(f"{self.inv.up_axis}-up rotated to Y-up")

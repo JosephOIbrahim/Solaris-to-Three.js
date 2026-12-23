@@ -39,6 +39,7 @@ class LossItem:
     examples: list[str] = field(default_factory=list)  # up to 3 prim paths
     becomes: str = ""   # "baked to textures", "dropped", "Switch node", ...
     fix: str | None = None  # what the artist can do, if anything
+    of: int | None = None  # how many there are in the scene, where the share decides how much the look changes
 
     def __post_init__(self) -> None:
         if self.severity not in SEVERITIES:
@@ -85,7 +86,7 @@ class LossReport:
                 continue
             lines.append(TITLES[sev])
             for it in group:
-                lines.append(f"  {MARKS[sev]}  {it.feature:<52}{it.count:>4}")
+                lines.append(f"  {MARKS[sev]}  {it.feature:<44}{f'{it.count} of {it.of}' if it.of else it.count:>12}")
                 if it.examples:
                     lines += _wrapped(str(it.examples[0]))
                 if it.becomes:
@@ -122,6 +123,7 @@ class LossReport:
                 examples=list(i.get("examples", [])),
                 becomes=i.get("becomes", ""),
                 fix=i.get("fix"),
+                of=i.get("of"),
             )
             for i in data.get("items", [])
         ]

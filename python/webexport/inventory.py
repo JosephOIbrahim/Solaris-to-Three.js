@@ -314,18 +314,29 @@ def _feeding(start) -> set[str]:
     return found
 
 
+def _connected(mat, ours: bool) -> list:
+    """The shader prims on the material's outputs: the contexts the web reads, or every other renderer's."""
+    return [q for out in mat.GetOutputs()
+            if (out.GetBaseName().rpartition(":")[0] in ("", "mtlx")) == ours
+            for s in UsdShade.ConnectableAPI.GetConnectedSources(out)[0] if (q := s.source.GetPrim())]
+
+
+def _replaced(mat) -> set[str]:
+    """Prims that feed only a renderer's surface, on a material that also has one the web reads."""
+    if not surface_shader(mat):
+        return set()
+    return _feeding(_connected(mat, ours=False)) - _feeding(_connected(mat, ours=True))
+
+
 def _renderer_only(mat) -> set[str]:
     """Prims that feed another renderer's surface (RenderMan, Arnold) and not the one a flat format
     reads: their files never reach the export. A loose node counts here only when it is a renderer's own
     (PxrTexture); a loose UsdUVTexture is still reported, since connecting it brings its file in."""
-    theirs = [s.source.GetPrim() for out in mat.GetOutputs()
-              if out.GetBaseName().rpartition(":")[0] not in ("", "mtlx")
-              for s in UsdShade.ConnectableAPI.GetConnectedSources(out)[0]]
     read = surface_shader(mat)
     used = _feeding([read.GetPrim()] if read else [])
     foreign = {str(p.GetPath()) for p in Usd.PrimRange(mat.GetPrim(), Usd.TraverseInstanceProxies())
                if p.IsA(UsdShade.Shader) and (sid := _shader_id(UsdShade.Shader(p))) and not sid.startswith(("Usd", "ND_"))}
-    return (_feeding(p for p in theirs if p) | foreign) - used
+    return (_feeding(_connected(mat, ours=False)) | foreign) - used
 
 
 RENDERERS = {"ri": "RenderMan", "arnold": "Arnold", "kma": "Karma", "karma": "Karma", "vray": "V-Ray",
@@ -521,6 +532,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
     shaders, rows, lights, tracked = {}, [], {}, {}
     no_uv, unbound, purposes, prims = [], [], {"proxy": 0, "guide": 0}, 0
     assets_by_prim, textures, material_prims, arcs_seen = {}, {}, [], set()
+    shader_prims, replaced = [], set()  # replaced: feeds a renderer's surface that gives way to a stand-in
 
     for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies()):
         tick()
@@ -537,9 +549,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
         if prim.IsA(UsdShade.Shader):
             sh = UsdShade.Shader(prim)
             sid = sh.GetShaderId() or ("sourceAsset" if sh.GetImplementationSource() == "sourceAsset" else "(none)")
-            e = shaders.setdefault(sid, {"count": 0, "example": path,
-                                         "inputs": sorted(i.GetBaseName() for i in sh.GetInputs())[:24]})
-            e["count"] += 1
+            shader_prims.append((sid, path, sh))
         is_light = prim.HasAPI(UsdLux.LightAPI)
         if is_light or t.endswith("Light"):
             lights.setdefault(t, []).append(path)
@@ -616,6 +626,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
         kind, sid = _surface(UsdShade.Material(mp))
         texs = []
         unread = _renderer_only(UsdShade.Material(mp))
+        replaced |= _replaced(UsdShade.Material(mp))
         for p in _network(mp):
             if p in unread:
                 continue
@@ -624,6 +635,12 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
                     texs.append(x)
         inv.materials.append(MaterialFact(str(mp.GetPath()), kind, sid, texs, _left_behind(UsdShade.Material(mp))))
     inv.textures = list(textures.values())
+    for sid, path, sh in shader_prims:  # the census asks if these can be drawn; nothing will try to draw a replaced one
+        if path in replaced:
+            continue
+        if sid not in shaders:
+            shaders[sid] = {"count": 0, "example": path, "inputs": sorted(i.GetBaseName() for i in sh.GetInputs())[:24]}
+        shaders[sid]["count"] += 1
 
     layers = {}
     for layer in stage.GetUsedLayers():
