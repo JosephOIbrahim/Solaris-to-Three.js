@@ -52,6 +52,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Clicking **Panel** while it was open made a second window. It brings the open one to the front.
 - The one-frame warning no longer fires on saved USD layers that hold a single time sample. Only motion a live network leaves out is reported.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
+- **A renderer's own material was left behind without a word.** A material with a RenderMan, Arnold or other renderer surface beside a UsdPreviewSurface or MaterialX one now has its own line in every format's report, naming what is lost and what is shown instead. It is a note to check, not a block.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
 - Point lights ignored the stage's units: a lamp in a centimetre stage was 10,000 times too bright. Normalized sphere and cylinder lights, and distant lights that are not normalized, now match the Hydra viewer's numbers.

@@ -58,6 +58,7 @@ TITLES = {
     "material_input": "Material input left out",
     "unrecognised_shader": "Shader node to check by eye",
     "renderer_only_shader": "Renderer-only shader",
+    "renderer_surface": "Renderer material shown as its stand-in",
     "shader_not_read": "Shader can't be read",
     "unbound_mesh": "Mesh has no material",
     "display_color": "Display colour flattened",

@@ -99,7 +99,7 @@ def _quicklook(inv: Inventory) -> list[LossItem]:
         items.append(_item("changes", "shader_not_read", other,
                            "kept, but Quick Look draws UsdPreviewSurface only; this falls back "
                            "to the default surface",
-                           "bind a UsdPreviewSurface for Quick Look"))
+                           "add a UsdPreviewSurface to the material"))
     ignored = [f"{l.type} {l.path}" for l in inv.lights if l.type in QUICKLOOK_IGNORES]
     if ignored:
         items.append(_item("changes", "light_not_read", ignored,

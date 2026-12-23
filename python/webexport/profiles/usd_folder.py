@@ -27,7 +27,7 @@ from ..inventory import Inventory, StageFacts, _norm, gather, is_absolute
 from ..report import LossItem
 from ..validate import census_of, web_census
 from ..writers.usd_folder import FORMAT, FolderPlan, plan_folder
-from .shared import one_frame_items
+from .shared import left_behind_items, one_frame_items
 
 COPIED_IN = "copied into the export folder, path made relative"
 CANT_COPY = "not found, so it can't be copied in"
@@ -217,4 +217,4 @@ class UsdFolderProfile:
         self.jev_note = self.decision[4]
         if self.plan is None:
             self.plan = plan_folder(stage.GetRootLayer())
-        return items_for(self.census, self.decision, self.plan, inv) + one_frame_items(stage)
+        return items_for(self.census, self.decision, self.plan, inv) + left_behind_items(inv) + one_frame_items(stage)

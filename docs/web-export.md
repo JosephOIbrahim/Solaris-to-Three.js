@@ -71,7 +71,7 @@ The first word is the verdict.
 | Verdict | Means | Do |
 |---|---|---|
 | **FIX FIRST** | The folder would not load, or would look wrong, in the browser | Fix every `x` line, then press Check again |
-| **GO, WITH NOTES** | It loads, but it will differ from Karma | Read the `!` lines, then press Export |
+| **GO, WITH NOTES** | It loads, but it will differ from your render | Read the `!` lines, then press Export |
 | **GO** | Nothing found that stops it | Press Export |
 
 **Marks:** `x` stops it, `!` will look different, `-` is worth knowing. The report groups the findings under FIX FIRST, WILL LOOK DIFFERENT and WORTH KNOWING.

@@ -51,6 +51,23 @@ def one_frame_items(stage) -> list[LossItem]:
                   "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export")] if frozen else []
 
 
+ROWS = 12  # past this many materials, one row for all of them: a RenderMan shot has it on every one
+
+
+def left_behind_items(inv: Inventory) -> list[LossItem]:
+    """Each material whose own renderer's surface gives way to the stand-in beside it."""
+    found: dict[str, list[str]] = {}  # what to say -> materials
+    for m in inv.materials:
+        if m.left_behind:
+            stand_in = "UsdPreviewSurface" if m.kind == "preview" else "MaterialX surface"
+            found.setdefault(f"the web can't draw its {' or '.join(m.left_behind)}, so it shows the {stand_in} beside it. "
+                             "Check that it looks right", []).append(m.path)
+    becomes = "the stand-in beside it; refraction and other effects only the renderer has are not carried over"
+    many = sum(map(len, found.values())) > ROWS
+    return [_item("changes", "renderer_surface", paths, becomes, say)
+            for say, materials in found.items() for paths in ([materials] if many else [[p] for p in materials])]
+
+
 def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> list[LossItem]:
     if stage is None:
         return []

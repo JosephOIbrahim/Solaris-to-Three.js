@@ -62,6 +62,7 @@ class MaterialFact:
     kind: MaterialKind                # materialx: a MaterialX surface; preview: UsdPreviewSurface; other: the rest
     shader_id: str | None             # info:id of the surface shader; None when nothing is connected
     textures: list[str] = field(default_factory=list)  # asset paths its network reads, as authored
+    left_behind: list[str] = field(default_factory=list)  # "RenderMan PxrSurface": beside the surface the web reads
 
 
 @dataclass
@@ -294,6 +295,29 @@ def _surface(mat):
             if other:
                 return "other", other
     return "other", sid
+
+
+RENDERERS = {"ri": "RenderMan", "arnold": "Arnold", "kma": "Karma", "karma": "Karma", "vray": "V-Ray",
+             "redshift": "Redshift", "Redshift": "Redshift", "octane": "Octane", "mdl": "MDL", "glslfx": "Storm"}
+
+
+def _left_behind(mat) -> list[str]:
+    """The renderer surfaces no web format reads, when the material also has one that they do.
+
+    ComputeSurfaceSource(context) falls back to the universal output, so a context counts only when
+    its own output is connected, and to a different shader.
+    """
+    drawn = [s.GetPath() for s in (_surface_source(mat, ""), _surface_source(mat, "mtlx")) if s and s.GetPrim()]
+    found = []
+    for out in mat.GetSurfaceOutputs() if drawn else ():
+        context = out.GetBaseName().rpartition(":")[0]
+        if context in ("", "mtlx") or not out.HasConnectedSource():
+            continue
+        shader = _surface_source(mat, context)
+        if shader and shader.GetPrim() and shader.GetPath() not in drawn:
+            name = (_shader_id(shader) or "surface").rpartition(":")[2]  # "arnold:standard_surface"
+            found.append(f"{RENDERERS.get(context, context)} {name}")
+    return found
 
 
 def _network(mat_prim):
@@ -564,7 +588,7 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
             for x in assets_by_prim.get(p, ()):
                 if x not in texs:
                     texs.append(x)
-        inv.materials.append(MaterialFact(str(mp.GetPath()), kind, sid, texs))
+        inv.materials.append(MaterialFact(str(mp.GetPath()), kind, sid, texs, _left_behind(UsdShade.Material(mp))))
     inv.textures = list(textures.values())
 
     layers = {}

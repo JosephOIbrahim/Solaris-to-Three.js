@@ -275,7 +275,7 @@ def badge(node):
     if code >= VERDICT_CODE["FIX FIRST"]:
         raise hou.NodeWarning(message or "Fix this first: the stage would not load, or would look wrong, on the web.")
     if code == VERDICT_CODE["GO, WITH NOTES"]:
-        raise hou.NodeWarning(message or "GO, WITH NOTES: the web export will look different from Karma.")
+        raise hou.NodeWarning(message or "GO, WITH NOTES: the web export will look different from your render.")
 
 
 def _preview_url_for(node, root: str) -> str:
