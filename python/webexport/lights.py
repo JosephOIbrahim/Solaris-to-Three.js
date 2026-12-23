@@ -146,12 +146,36 @@ def lost_shaping(prim, spots: bool, tc: Usd.TimeCode = Usd.TimeCode.Default()) -
     return lost
 
 
+def _chosen(links) -> bool:
+    """True when a collection holds some of the stage and not all of it."""
+    expression = links.GetMembershipExpressionAttr().Get() if hasattr(links, "GetMembershipExpressionAttr") else None
+    return bool(links.GetIncludeRootAttr().Get() is False or links.GetExcludesRel().GetTargets()
+                or (expression and not expression.IsEmpty()))
+
+
+def links_light(prim) -> bool:
+    """True when the light shines on some objects and not others."""
+    return bool(prim and prim.HasAPI(UsdLux.LightAPI) and _chosen(UsdLux.LightAPI(prim).GetLightLinkCollectionAPI()))
+
+
+def links_shadow(prim) -> bool:
+    """True when some objects cast this light's shadow and others don't."""
+    return bool(prim and prim.HasAPI(UsdLux.LightAPI) and _chosen(UsdLux.LightAPI(prim).GetShadowLinkCollectionAPI()))
+
+
 def light_linked(prim) -> bool:
     """True when the light, or its shadow, is linked to some objects and not others."""
-    if not prim or not prim.HasAPI(UsdLux.LightAPI):
-        return False
-    api = UsdLux.LightAPI(prim)
-    for links in (api.GetLightLinkCollectionAPI(), api.GetShadowLinkCollectionAPI()):
-        if links.GetIncludeRootAttr().Get() is False or links.GetExcludesRel().GetTargets():
-            return True
-    return False
+    return links_light(prim) or links_shadow(prim)
+
+
+def link_targets(prim) -> list:
+    """The paths a light's link names one by one."""
+    links = UsdLux.LightAPI(prim).GetLightLinkCollectionAPI()
+    return [*links.GetIncludesRel().GetTargets(), *links.GetExcludesRel().GetTargets()]
+
+
+def link_queries(stage, lights) -> dict:
+    """light path -> (its number in the file, what answers IsPathIncluded), for each linked light."""
+    linked = [light.path for light in lights if links_light(stage.GetPrimAtPath(light.path))]
+    return {path: (n, UsdLux.LightAPI(stage.GetPrimAtPath(path)).GetLightLinkCollectionAPI().ComputeMembershipQuery())
+            for n, path in enumerate(linked)}

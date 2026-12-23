@@ -4,6 +4,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 try:
     from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
@@ -13,6 +14,7 @@ except ImportError as exc:
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from webexport import api  # noqa: E402
+from webexport.lights import link_queries  # noqa: E402
 
 
 def shader(stage, path, shader_id, file=None):
@@ -73,8 +75,47 @@ class RendererSceneTest(unittest.TestCase):
         UsdLux.LightAPI(key.GetPrim()).GetLightLinkCollectionAPI().CreateIncludeRootAttr(False)
         rim = UsdLux.SphereLight.Define(self.stage, "/w/rim")
         UsdLux.LightAPI(rim.GetPrim()).GetShadowLinkCollectionAPI().CreateExcludesRel().AddTarget("/w/tri")
-        for fmt in ("gltf", "usd_folder"):
-            self.assertEqual(self.features(fmt)["light_linking"].examples, ["/w/key", "/w/rim"], fmt)
+        self.assertEqual(self.features("usd_folder")["light_linking"].examples, ["/w/key", "/w/rim"])
+        found = self.features("gltf")  # the page keeps light links; nothing keeps shadow links
+        self.assertNotIn("light_linking", found)
+        self.assertEqual((found["light_links"].severity, found["light_links"].examples), ("note", ["/w/key"]))
+        self.assertEqual((found["shadow_linking"].severity, found["shadow_linking"].examples), ("changes", ["/w/rim"]))
+
+    def test_the_file_says_which_objects_a_linked_light_skips(self):
+        def export():
+            with tempfile.TemporaryDirectory() as out:
+                data = Path(api.export(self.stage, ["gltf"], out)[0].entry_file).read_bytes()
+            nodes = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])["nodes"]
+            return {n["name"]: n.get("extras", {}).get("web", {}) for n in nodes}
+
+        key = UsdLux.LightAPI(UsdLux.RectLight.Define(self.stage, "/w/key").GetPrim()).GetLightLinkCollectionAPI()
+        UsdLux.SphereLight.Define(self.stage, "/w/free")
+        self.assertNotIn("unlit", export()["/w/tri"])
+        key.CreateIncludeRootAttr(False)
+        nodes = export()
+        self.assertEqual(nodes["/w/tri"]["unlit"], [nodes["/w/key"]["light"]["link"]])
+        self.assertNotIn("light", nodes["/w/free"])
+        key.CreateIncludesRel().AddTarget("/w/tri")
+        self.assertNotIn("unlit", export()["/w/tri"])
+        key.CreateExcludesRel().AddTarget("/w/tri")
+        self.assertIn("unlit", export()["/w/tri"])
+
+    def test_a_link_written_as_an_expression_counts(self):
+        key = UsdLux.LightAPI(UsdLux.RectLight.Define(self.stage, "/w/key").GetPrim()).GetLightLinkCollectionAPI()
+        key.CreateMembershipExpressionAttr(Sdf.PathExpression("/w/other//"))
+        key.CreateIncludeRootAttr(False)
+        self.assertIn("light_links", self.features())
+        UsdGeom.Mesh.Define(self.stage, "/w/other/thing")  # an expression only matches what exists
+        query = link_queries(self.stage, [SimpleNamespace(path="/w/key")])["/w/key"][1]
+        self.assertFalse(query.IsPathIncluded("/w/tri"))
+        self.assertTrue(query.IsPathIncluded("/w/other/thing"))
+
+    def test_a_link_to_part_of_a_mesh_is_named(self):
+        tri = UsdGeom.Mesh(self.stage.GetPrimAtPath("/w/tri"))
+        UsdGeom.Subset.CreateGeomSubset(tri, "part", "face", [0])
+        key = UsdLux.LightAPI(UsdLux.RectLight.Define(self.stage, "/w/key").GetPrim()).GetLightLinkCollectionAPI()
+        key.CreateExcludesRel().SetTargets(["/w/tri/part", "/w/gone"])
+        self.assertEqual(self.features()["light_link_part"].examples, ["/w/tri/part"])
 
     def test_a_light_filter_is_named(self):
         lamp = UsdLux.SphereLight.Define(self.stage, "/w/lamp")

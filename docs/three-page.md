@@ -24,6 +24,7 @@ A glTF export is a folder you can put on any web host. Nothing in it needs Node,
 - The dome as sky and reflections, rect and disk lights as area lights, and sphere, spot and distant lights in the units of [lighting.md](lighting.md).
 - The title and one word per look, set on the picture. The look you see is underlined. **Show Title and Look Buttons** off leaves the picture alone.
 - RenderMan's PxrSurface and PxrDisneyBsdf, translated: see [renderman.md](renderman.md). Lights shine through glass.
+- Light linking. An object skips the lights it skips in Houdini, the dome included.
 - Shadows from up to four sphere, spot or distant lights.
 
 ## What it does not show
@@ -31,6 +32,7 @@ A glTF export is a folder you can put on any web host. Nothing in it needs Node,
 The loss report lists these per stage, before you export.
 
 - Shadows from area lights. three.js has none.
+- Shadow linking, and a light linked to some faces of a mesh. A light takes or skips the whole mesh.
 - Glass through glass, caustics, and the shadow of glass.
 - MaterialX graphs. Constants and image maps travel; procedural nodes do not.
 - Variants that change geometry. Only looks switch.
@@ -38,6 +40,14 @@ The loss report lists these per stage, before you export.
 - Volumes, curves and skinning.
 - A second dome, and a dome that moves.
 - `.rat` skies and textures. Convert them first.
+
+## Light linking
+
+three.js lights every object with every light. The `.glb` numbers each linked light (`extras.web.light.link`) and lists on each object the numbers it skips (`extras.web.unlit`). The page gives such an object its own copy of its material, and the shader steps over those lights. Another viewer ignores both and lights everything.
+
+- Skipped lights are not computed, so linking makes a heavy scene faster. 35 rect lights on 82 materials, each object lit by 7 of them, drew in 49 ms instead of 170 ms with software rendering. The copies share one shader.
+- An object seen through glass, or reflected in it, keeps its own lighting. A sky behind glass still shows through glass the dome skips.
+- In your own app, render `stage.scene` itself. A material you put on an object by hand takes every light.
 
 ## In your own three.js app
 
@@ -72,5 +82,6 @@ renderer.render(stage.scene, camera);
 | `viewer/page/three/` | three.js, copied by `tools/vendor_three.py`. Do not edit |
 | `python/webexport/writers/page.py` | Writes the page beside the `.glb` |
 | `tests/browser/page.mjs` | Opens an export in a browser and checks it: `npm run test:page` |
+| `tests/browser/links.mjs` | Checks light linking against three.js with the skipped lights off: `npm run test:links` |
 
 After changing the `three` version in `package.json`, run `npm ci`, then `python tools/vendor_three.py`.

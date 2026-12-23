@@ -32,7 +32,7 @@ from urllib.parse import quote
 from pxr import Gf, Usd, UsdGeom
 
 from .. import images
-from ..lights import (AREA, DOMES, PUNCTUAL, area_light, casts_shadow, is_light, punctual_intensity,
+from ..lights import (AREA, DOMES, PUNCTUAL, area_light, casts_shadow, is_light, link_queries, punctual_intensity,
                       read_light, sky_image, sky_rotation)
 from ..meshes import (bound_material, display_color, instance_groups, is_visible, material_parts, mean_depth,
                       prototype_paths, prototype_prims, prototype_xform, select_faces,
@@ -802,6 +802,7 @@ class GltfWriter:
 
         self.inv = inv
         self.ledger = Ledger()
+        self.links = link_queries(stage, inv.lights)
         self._shared: dict[tuple, int] = {}  # one glTF mesh per instanced USD mesh and look
         glb = _Glb()
         glb.metres = stage_metres(stage)
@@ -965,8 +966,19 @@ class GltfWriter:
             if key:
                 self._shared[key] = index
         self.ledger.written.add(str(prim.GetPath()))
-        node = glb.node(name=str(prim.GetPath()), mesh=index, **_node_fields(trs))
+        node = glb.node(name=str(prim.GetPath()), mesh=index, **_node_fields(trs), **self._unlit(prim.GetPath()))
         self._animate(glb, prim, node)
+
+    def _unlit(self, path) -> dict:
+        """The numbers of the linked lights that skip an object, as node extras. Another viewer ignores them."""
+        skips = [n for n, query in self.links.values() if not query.IsPathIncluded(path)]
+        return {"extras": {"web": {"unlit": skips}}} if skips else {}
+
+    def _linked(self, prim, light: dict) -> dict:
+        """A light's extras, with its number when it is linked."""
+        if str(prim.GetPath()) in self.links:
+            light = {**light, "link": self.links[str(prim.GetPath())][0]}
+        return {"extras": {"web": {"light": light}}} if light else {}
 
     def _instancer(self, glb: _Glb, prim) -> None:
         t = stage_time(prim)
@@ -990,19 +1002,20 @@ class GltfWriter:
             proto = stage.GetPrimAtPath(prototypes[p_idx])
             if not proto or not proto.IsValid():
                 continue
-            primitives = []
+            parts: dict[str, tuple[dict, list]] = {}  # which lights skip it -> (extras, primitives)
             for p_mesh in prototype_prims(proto):
                 tick(0)
                 if not p_mesh.IsA(UsdGeom.Mesh):
                     continue  # reported by the profile
                 built = self._build_primitives(glb, p_mesh, t, point_xform=prototype_xform(p_mesh, proto, tc))
                 if built:
-                    primitives += built
+                    # A prototype kept elsewhere is lit as the instancer is.
+                    own = p_mesh.GetPath() if p_mesh.GetPath().HasPrefix(prim.GetPath()) else prim.GetPath()
+                    extras = self._unlit(own)
+                    parts.setdefault(str(extras), (extras, []))[1].extend(built)
                     self.ledger.written.add(str(p_mesh.GetPath()))
-            if not primitives:
+            if not parts:
                 continue
-            glb.doc["meshes"].append({"name": proto.GetName(), "primitives": primitives})
-            mesh_idx = len(glb.doc["meshes"]) - 1
 
             trans_vals = [[float(positions[i][0]), float(positions[i][1]), float(positions[i][2])]
                           for i in inst_list]
@@ -1036,9 +1049,12 @@ class GltfWriter:
 
             glb.extension("EXT_mesh_gpu_instancing")
             node_name = str(prim.GetPath()) if len(groups) == 1 else f"{prim.GetPath()}[{p_idx}]"
-            node = glb.node(name=node_name, mesh=mesh_idx, **_node_fields(base_trs),
-                            extensions={"EXT_mesh_gpu_instancing": {"attributes": inst_attrs}})
-            self._animate(glb, prim, node)
+            for n, (extras, primitives) in enumerate(parts.values()):
+                glb.doc["meshes"].append({"name": proto.GetName(), "primitives": primitives})
+                node = glb.node(name=f"{node_name}#{n}" if n else node_name, mesh=len(glb.doc["meshes"]) - 1,
+                                **_node_fields(base_trs), **extras,
+                                extensions={"EXT_mesh_gpu_instancing": {"attributes": inst_attrs}})
+                self._animate(glb, prim, node)
 
     def _animate(self, glb: _Glb, prim, node: int) -> None:
         """Bake a moving node's local-to-world as glTF animation channels."""
@@ -1115,7 +1131,7 @@ class GltfWriter:
         name = str(prim.GetPath())
         if kind in AREA:
             node = glb.node(name=name, **_node_fields(_trs(prim, t)),
-                            extras={"web": {"light": area_light(prim, light, tc)}})
+                            **self._linked(prim, area_light(prim, light, tc)))
             self._animate(glb, prim, node)
             return
         if kind in DOMES:
@@ -1130,7 +1146,7 @@ class GltfWriter:
                 sky["uri"] = quote(self._sky.name)
             turn = {"rotation": _trs_of(sky_rotation(prim, tc))["rotation"], "translation": [0.0] * 3,
                     "scale": [1.0] * 3}
-            glb.node(name=name, **_node_fields(turn), extras={"web": {"light": sky}})
+            glb.node(name=name, **_node_fields(turn), **self._linked(prim, sky))
             return
         if kind not in PUNCTUAL:
             return
@@ -1142,7 +1158,7 @@ class GltfWriter:
         lights = glb.doc.setdefault("extensions", {}).setdefault("KHR_lights_punctual", {"lights": []})["lights"]
         lights.append(entry)
         glb.extension("KHR_lights_punctual")
-        extras = {} if casts_shadow(prim, tc) else {"extras": {"web": {"light": {"shadow": False}}}}
+        extras = self._linked(prim, {} if casts_shadow(prim, tc) else {"shadow": False})
         node = glb.node(name=name, **_node_fields(_trs(prim, t)), **extras,
                         extensions={"KHR_lights_punctual": {"light": len(lights) - 1}})
         self._animate(glb, prim, node)

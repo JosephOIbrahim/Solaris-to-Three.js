@@ -17,6 +17,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
 - **RenderMan materials are translated for glTF.** PxrSurface, an unlayered PxrLayerSurface and PxrDisneyBsdf become the closest glTF material: glass, coat, sheen, metal, thin film and glow. The report says what each one approximates and what it leaves out, from the values that went into the file. `web:materials = "standin"`, on a material or on `/WebSettings`, uses the UsdPreviewSurface or MaterialX surface beside it instead. The table is `docs/renderman.md`.
 - **Lights shine through glass in the exported page.** three.js leaves glass black in front of a softbox. Each light is now looked up through the glass and off the inside of its back.
+- **The exported page keeps light linking.** An object skips the lights it skips in Houdini, for rect, disk, sphere, spot and distant lights and the dome. The `.glb` carries the links as extras, which other viewers ignore. The report says what is kept, and names shadow linking and links to part of a mesh as left out. `npm run test:links` checks it.
 - **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own, and is no longer in the pane tab menus: docking a Python Panel has crashed Houdini 22.0.508.
 - **Preview from any output folder**, with no Node.js, in your browser: `webexport.preview` serves the export folder to this machine only.
 - **Check and Export show their progress and stop on Esc**. The panel says "Checking." or "Exporting." and the step it is on, painted before the first long call. The buttons on the node do the same in a small window. A stopped Check keeps the last answer. A stopped Export never leaves a format half written: glTF and X3D are built in memory and stop at once, USD Folder and USDZ finish first.
@@ -58,7 +59,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Clicking **Panel** while it was open made a second window. It brings the open one to the front.
 - The one-frame warning no longer fires on saved USD layers that hold a single time sample. Only motion a live network leaves out is reported.
 - Check on a large live scene is several times faster: 66 seconds became 8 on a shot of 1,600 meshes. It no longer writes the scene out as text first.
-- Check names lights that are linked to some objects only, and light filters. The page has neither, so a linked scene comes out brighter.
+- Check names lights that are linked to some objects only, and light filters. X3D and the USD folder page have neither, so a linked scene comes out brighter there.
 - Check counts, and holds back on, only the textures the export reads. A RenderMan texture beside a UsdPreviewSurface no longer blocks glTF or X3D.
 - glTF export is about twice as fast on heavy meshes. The file is the same, byte for byte.
 - A camera's clipping range is written in metres in glTF. A centimetre scene with a near clip of 1 used to open black.

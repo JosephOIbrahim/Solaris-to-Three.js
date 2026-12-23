@@ -9,7 +9,7 @@ from __future__ import annotations
 from pxr import Usd, UsdGeom, UsdShade
 
 from ..inventory import Inventory, one_frame_only
-from ..lights import AREA, PUNCTUAL, light_linked, lost_shaping
+from ..lights import AREA, PUNCTUAL, light_linked, link_targets, links_light, links_shadow, lost_shaping
 from ..meshes import attr_value, display_color, drawn, material_parts
 from ..report import LossItem, LossReport
 from ..surfaces import MATERIALS, STAND_IN, gltf_maps, losses, read_look, stand_in_wanted, x3d_maps
@@ -119,6 +119,25 @@ def linked_items(stage: Usd.Stage, lights: list) -> list[LossItem]:
                   "expect it brighter: lower the exposure, or export with fewer lights", len(lights))] if linked else []
 
 
+def page_link_items(stage: Usd.Stage, lights: list) -> list[LossItem]:
+    """What the exported three.js page does with linked lights. Any other viewer of the .glb ignores links."""
+    prims = {light.path: stage.GetPrimAtPath(light.path) for light in lights}
+    linked = [path for path, prim in prims.items() if links_light(prim)]
+    shadows = [path for path, prim in prims.items() if links_shadow(prim)]
+    parts = sorted({str(t) for path in linked for t in link_targets(prims[path])
+                    if (part := stage.GetPrimAtPath(t.GetPrimPath())) and part.IsA(UsdGeom.Subset)})
+    items = []
+    if linked:
+        items.append(_item("note", "light_links", linked, "kept in the exported page: each light skips what it skips in Houdini. "
+                           "Another viewer lights every object", of=len(lights)))
+    if shadows:
+        items.append(_item("changes", "shadow_linking", shadows, "left out; the choice of which objects cast its shadow is ignored", None, len(lights)))
+    if parts:
+        items.append(_item("changes", "light_link_part", parts, "ignored; a light takes or skips a whole mesh",
+                           "split the mesh to light its parts apart"))
+    return items
+
+
 def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> list[LossItem]:
     if stage is None:
         return []
@@ -194,7 +213,8 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
     if shaped:
         items.append(_item("changes", "light_shaping", _lines(shaped), "the light shines unshaped"))
     kinds = PUNCTUAL if fmt == "x3d" else (*PUNCTUAL, *AREA, "DomeLight", "DomeLight_1")
-    return items + linked_items(stage, [light for light in inv.lights if light.type in kinds])
+    rows = page_link_items if fmt == "gltf" else linked_items
+    return items + rows(stage, [light for light in inv.lights if light.type in kinds])
 
 
 class Ledger:

@@ -55,6 +55,9 @@ TITLES = {
     "light_not_read": "Light not used by Quick Look",
     "light_shaping": "Light shaping left out",
     "light_linking": "Light linking left out",
+    "light_links": "Light linking kept in the page",
+    "shadow_linking": "Shadow linking left out",
+    "light_link_part": "Light linked to part of a mesh",
     "ignored_light": "Light left out",
     "materialx": "MaterialX material simplified",
     "material_input": "Material input left out",
@@ -87,7 +90,7 @@ TITLES = {
 NOUNS = {
     **dict.fromkeys(("renderer_surface", "renderer_translated", "shader_not_read", "materialx", "material_input"), "materials"),
     **dict.fromkeys(("area_light", "approximated_light", "ignored_light", "light_dropped", "light_not_read",
-                     "light_shaping", "light_linking", "rect_light", "disk_light", "punctual_light"), "lights"),
+                     "light_shaping", "light_linking", "light_links", "shadow_linking", "rect_light", "disk_light", "punctual_light"), "lights"),
     **dict.fromkeys(("subdivision", "unbound_mesh", "no_uv", "uv_set", "materialx_no_uv", "skinning", "display_color"), "meshes"),
     **dict.fromkeys(("not_a_mesh", "untested_prim_type", "one_frame", "animated_attribute"), "objects"),
 }

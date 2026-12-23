@@ -7,8 +7,8 @@
 //   renderer.setAnimationLoop(() => { stage.update(seconds); renderer.render(stage.scene, camera); });
 //
 // GLTFLoader already reads the meshes, instances, cameras, animation and punctual lights. This adds
-// what glTF has no place for, which the exporter leaves in each node's extras.web.light: rect lights
-// and the dome. It also switches looks (KHR_materials_variants) and turns on shadows.
+// what glTF has no place for, which the exporter leaves in each node's extras.web: rect lights, the
+// dome, and which objects a linked light skips. It also switches looks (KHR_materials_variants) and turns on shadows.
 //
 // "three" and "three/addons/" must resolve, by import map or bundler. Written for three r185 to r187.
 import * as THREE from "three";
@@ -43,8 +43,6 @@ export async function loadSolaris(url, { renderer, shadows = true }) {
     if (o.userData.web?.light) tagged.push([o, o.userData.web.light]);
   });
 
-  gltf.scene.traverse(lightThroughGlass);
-
   let rects = 0, sky = null;
   for (const [node, light] of tagged) {
     if (light.type === "rect") {
@@ -56,6 +54,8 @@ export async function loadSolaris(url, { renderer, shadows = true }) {
       scene.backgroundBlurriness = web.backgroundBlur ?? 0;
     }
   }
+  const dress = linkLights(scene);
+  gltf.scene.traverse(dress);
   const lit = punctual.length + rects > 0 || sky !== null;
   if (!lit) applyStudio(scene, renderer);
   if (shadows) castShadows(renderer, gltf.scene, punctual, bounds);
@@ -70,13 +70,13 @@ export async function loadSolaris(url, { renderer, shadows = true }) {
     /** The looks the stage was saved with. With several variant sets each name is "set:option". */
     selected: web.looks || [],
     lights: { punctual: punctual.length, rect: rects, dome: sky !== null, studio: !lit },
-    setLook: (name) => setLook(gltf, looks, name),
+    setLook: (name) => setLook(gltf, looks, name, dress),
     update: (seconds) => mixer?.update(seconds),
   };
 }
 
 /** Show one look. Meshes it does not touch keep what they have. Resolves to the meshes changed. */
-async function setLook(gltf, looks, name) {
+async function setLook(gltf, looks, name, dress) {
   const index = looks.indexOf(name);
   if (index < 0) throw new Error(`no look called "${name}"; this file has ${looks.join(", ") || "none"}`);
   const jobs = [];
@@ -89,7 +89,7 @@ async function setLook(gltf, looks, name) {
   jobs.forEach(([mesh], i) => { // together, so no frame shows half a look
     mesh.material = materials[i];
     gltf.parser.assignFinalMaterial(mesh);
-    lightThroughGlass(mesh);
+    dress(mesh);
     if (mesh.receiveShadow) mesh.castShadow = !isGlass(mesh);
   });
   return jobs.length;
@@ -110,10 +110,99 @@ function lightThroughGlass(mesh) {
   for (const material of [mesh.material].flat()) {
     if (!(material.transmission > 0)) continue;
     measureRoundness(mesh.geometry, material.thickness);
-    if (material.onBeforeCompile === addLightThrough) continue;
-    material.onBeforeCompile = addLightThrough;
-    material.needsUpdate = true;
+    extend(material);
   }
+}
+
+const LINKS = new WeakMap(); // material -> the uniforms that say which lights it takes
+
+/** One function for everything the page adds to a material, so materials that need the same share a program. */
+function extend(material) {
+  if (material.onBeforeCompile === addToShader) return;
+  material.onBeforeCompile = addToShader;
+  material.customProgramCacheKey = programKey;
+  material.needsUpdate = true;
+}
+
+function programKey() {
+  return `solaris-three ${this.transmission > 0 ? "glass" : ""} ${LINKS.has(this) ? "linked" : ""}`;
+}
+
+function addToShader(shader) {
+  if (this.transmission > 0) addLightThrough(shader);
+  if (LINKS.has(this)) addLinks(shader, LINKS.get(this));
+}
+
+const LIGHTS = "#include <lights_fragment_begin>", SKY_LIGHT = "#include <lights_fragment_maps>";
+const LINKED = { POINT: "isPointLight", SPOT: "isSpotLight", DIR: "isDirectionalLight", RECT_AREA: "isRectAreaLight" };
+
+/**
+ * USD light linking. three lights everything with everything, so a mesh that some lights skip gets its own copy of
+ * its material, and each light in the shader runs only where that copy says. Copies share one program, and a light
+ * that is skipped costs nothing. Returns what to call on each mesh, now and whenever its material changes.
+ */
+function linkLights(scene) {
+  const groups = new Map(), copies = new Map();
+  const linkOf = (light) => light.userData.web?.light?.link ?? light.parent?.userData.web?.light?.link;
+  let dome;
+  scene.traverse((o) => { if (o.userData.web?.light?.type === "dome") dome ??= o.userData.web.light.link; });
+
+  // The shader knows a light only by its place in a list, which three rebuilds every frame. Build the same one.
+  scene.onBeforeRender = (_renderer, _scene, camera) => {
+    if (!groups.size) return;
+    const lights = [];
+    scene.traverseVisible((o) => { if (o.isLight && o.layers.test(camera.layers)) lights.push(o); });
+    const first = (light) => (light.castShadow ? 2 : 0) + (light.map ? 1 : 0);
+    lights.sort((a, b) => first(b) - first(a));
+    for (const { skips, uniforms } of groups.values()) {
+      for (const [kind, is] of Object.entries(LINKED)) {
+        uniforms[`solaris_${kind}`].value = lights.filter((l) => l[is]).map((l) => (skips.has(linkOf(l)) ? 0 : 1));
+      }
+    }
+  };
+
+  return (mesh) => {
+    if (!mesh.isMesh) return;
+    const skips = mesh.userData.web?.unlit ?? mesh.parent?.userData.web?.unlit;
+    if (skips?.length) {
+      const key = String(skips);
+      if (!groups.has(key)) {
+        const uniforms = { solaris_SKY: { value: skips.includes(dome) ? 0 : 1 } };
+        for (const kind of Object.keys(LINKED)) uniforms[`solaris_${kind}`] = { value: [] };
+        groups.set(key, { skips: new Set(skips), uniforms });
+      }
+      const own = (material) => {
+        if (!material.isMeshStandardMaterial || LINKS.has(material)) return material;
+        if (!copies.has(material)) copies.set(material, new Map());
+        const made = copies.get(material);
+        if (!made.has(key)) {
+          const copy = material.clone();
+          LINKS.set(copy, groups.get(key).uniforms);
+          extend(copy);
+          made.set(key, copy);
+        }
+        return made.get(key);
+      };
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(own) : own(mesh.material);
+    }
+    lightThroughGlass(mesh);
+  };
+}
+
+function addLinks(shader, uniforms) {
+  let found = 0;
+  const lights = THREE.ShaderChunk.lights_fragment_begin.replace(
+    /(for \( int i = 0; i < NUM_(POINT|SPOT|DIR|RECT_AREA)_LIGHTS; i \+\+ \) \{)([\s\S]+?)(\}\s+#pragma unroll_loop_end)/g,
+    (_all, start, kind, body, end) => { found += 1; return `${start}\nif ( solaris_${kind}[ i ] > 0.5 ) {${body}}\n${end}`; });
+  if (found !== 4 || !shader.fragmentShader.includes(LIGHTS) || !shader.fragmentShader.includes(SKY_LIGHT)) {
+    console.warn("solaris-three: this three.js lists its lights another way, so every light hits every object");
+    return;
+  }
+  Object.assign(shader.uniforms, uniforms);
+  const declared = Object.keys(LINKED).map((kind) => `#if NUM_${kind}_LIGHTS > 0\nuniform float solaris_${kind}[ NUM_${kind}_LIGHTS ];\n#endif`);
+  shader.fragmentShader = `uniform float solaris_SKY;\n${declared.join("\n")}\n${shader.fragmentShader
+    .replace(LIGHTS, () => lights)
+    .replace(SKY_LIGHT, `${SKY_LIGHT}\n#ifdef RE_IndirectSpecular\niblIrradiance *= solaris_SKY; radiance *= solaris_SKY; clearcoatRadiance *= solaris_SKY;\n#endif`)}`;
 }
 
 /**

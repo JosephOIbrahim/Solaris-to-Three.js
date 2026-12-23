@@ -203,6 +203,15 @@ class VendoredThree(unittest.TestCase):
             self.assertIn(text, page)
             self.assertRegex(three, r"(void|vec2|vec3|float) " + text.replace("(", r"\("))
 
+    def test_the_light_lists_are_still_where_the_page_guards_them(self):
+        """Light linking wraps each light in the shader. A new three that lists them another way ends it."""
+        three = (ROOT / "viewer/page/three/three.module.js").read_text(encoding="utf-8")
+        for kind in ("POINT", "SPOT", "DIR", "RECT_AREA"):
+            self.assertIn(f"for ( int i = 0; i < NUM_{kind}_LIGHTS; i ++ ) {{", three)
+        for text in ("#include <lights_fragment_begin>", "#include <lights_fragment_maps>",
+                     "( lightB.castShadow ? 2 : 0 ) - ( lightA.castShadow ? 2 : 0 ) + ( lightB.map ? 1 : 0 )"):
+            self.assertIn(text, three)
+
     def test_copies_match_the_installed_package(self):
         spec = importlib.util.spec_from_file_location("vendor_three", ROOT / "tools" / "vendor_three.py")
         vendor = importlib.util.module_from_spec(spec)
