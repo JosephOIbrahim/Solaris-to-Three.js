@@ -318,7 +318,7 @@ class WebExportPanel(QtWidgets.QWidget):
             else:
                 menu.addAction(text).triggered.connect(lambda _checked=False, slot=slot: slot())
         menu.addSeparator()
-        self.cb_jev = menu.addAction("Ask Jev about unknown shader nodes")  # part of Check, not of the page
+        self.cb_jev = menu.addAction("Ask Jev about unknown shaders")  # part of Check, not of the page
         self.cb_jev.setCheckable(True)
         self.cb_jev.setChecked(True)
         self.cb_jev.setToolTip("Sends the node names to TypeSafe Jev. Does nothing unless TYPESAFE_API_KEY is set.")
