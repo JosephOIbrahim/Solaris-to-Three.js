@@ -24,7 +24,7 @@ One node at the end of your Houdini network writes files a browser can open, and
 <br>
 
 > [!WARNING]
-> **The USD viewer is for local testing only.** It uses Needle's packages, which don't allow commercial use without Needle's agreement. The exporter and the glTF and X3D players are MIT.
+> **The default USD viewer is for local testing only.** It uses Needle's packages, which don't allow commercial use without Needle's agreement. The exporter, the glTF and X3D players, and the plain USD route (`?route=js`) don't use them.
 
 <br>
 
@@ -73,7 +73,7 @@ You'll see a new **Web Export** menu.
 
 **3. Click Export.** A format with a blocking problem is skipped. The others still write.
 
-**4. Click Preview** to open the USD version in your browser. This step needs the [viewer](#03-see-it-in-a-browser).
+**4. Click Preview** to open the USD version in your browser. First set the output folder to `stages/<name>/` inside the folder you unzipped, and run `npm ci` there. Exports saved elsewhere don't open by themselves.
 
 <br>
 
@@ -121,7 +121,7 @@ Open `http://127.0.0.1:5180` to see the test scene.
 
 <br>
 
-**To open your own export,** copy its folder to `stages/<name>/`, then go to `/?stage=/stages/<name>/<root>.usda`. Git ignores everything you put there.
+**To open an export made elsewhere,** copy its folder to `stages/<name>/`, then go to `/?stage=/stages/<name>/<root>.usda`. Git ignores everything you put there.
 
 **To put it on a website,** your host must send two security headers. [See which ones](docs/guide.md#the-browser-runtime).
 
