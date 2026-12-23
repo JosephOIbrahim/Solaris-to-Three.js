@@ -166,7 +166,7 @@ def on_check(kwargs):
         publish(node, [], "Check: nothing is connected to the input.")
         return
     try:
-        reports = api.check(stage, formats_for(node))
+        reports = api.check(stage, formats_for(node), jev_on=api.ASK_JEV)
     except Exception as exc:
         _publish_error(node, "Check", exc)
         return
@@ -184,7 +184,7 @@ def on_export(kwargs):
         return
     out_dir = _out_dir(node)
     try:
-        results = api.export(stage, formats_for(node), out_dir, web_settings(node))
+        results = api.export(stage, formats_for(node), out_dir, web_settings(node), jev_on=api.ASK_JEV)
     except Exception as exc:
         _publish_error(node, "Export", exc)
         return

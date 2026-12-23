@@ -15,7 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `viewer/page/three/`, the parts of three r187 the page imports, copied from npm by `tools/vendor_three.py`.
 - `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
-- **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It docks beside the scene graph.
+- **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own.
 - **Preview from any output folder**, with no Node.js, in a browser or, as a trial, inside the panel: `webexport.preview` serves the export folder to this machine only.
 - **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
 - `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.
@@ -27,6 +27,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **A failed check no longer empties the viewport.** The node warns where it used to raise an error, and passes the stage through. Export still writes nothing for a format that is held back.
 - The node's warning says what the panel says ("Fix 6 things first. Every format is held back."), not `usd_folder: FIX FIRST`. Preview answers in Status and leaves the report alone.
 - **The exported page sets its title and looks as type on the picture**, with no boxes. The look on screen is underlined. A page with no title of its own shows the stage's name without `.usda`.
+- **Nothing is sent to TypeSafe's Jev unless you ask.** The node and the panel used to send the names of unrecognised shaders and their inputs on every Check and Export when `TYPESAFE_API_KEY` was set.
 - One name for each action in the menu, shelf and panel. **Run Preflight Check...** is now **Check the Installation...**, and the shelf's first tool is **Add Node**.
 - `docs/design-principles.md` has the six rules behind these, each with a test.
 - The TAB menu in `/stage` has one Web Export entry, from the node itself. The shelf file used to add five more to the same submenu, among them a second "Web Export".

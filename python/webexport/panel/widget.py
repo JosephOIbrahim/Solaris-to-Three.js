@@ -44,6 +44,8 @@ HDA_TYPE = "mythandlogic::web_export::1.0"
 FORMAT_PARMS = {"usd_folder": "fmt_usd", "gltf": "fmt_gltf", "x3d": "fmt_x3d", "usdz": "fmt_usdz"}
 SEVERITY_WORDS = {"blocks": "stops the export", "changes": "looks different", "note": "handled"}
 MARK_COLUMN = 46
+WINDOW = (620, 820)  # the panel's own window
+MEASURE = 760  # the widest a row gets: past this the eye loses the line between a name and its marks
 # Off until it has been tried in Houdini: a web view shares the GPU driver with the viewport and Karma,
 # and a crash there takes an unsaved scene with it. "More" has the trial. Set True once it has held up.
 PREVIEW_INSIDE = False
@@ -175,6 +177,12 @@ class WebExportPanel(QtWidgets.QWidget):
 
     def _px(self, n: float) -> int:
         return round(n * self._scale)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        left, top, right, bottom = (self._px(n) for n in (20, 14, 20, 14))
+        spare = self.width() - left - right - self._px(MEASURE)
+        self.report_page.layout().setContentsMargins(left, top, right + max(0, spare), bottom)
 
     # ---- layout -------------------------------------------------------------------
 
@@ -332,8 +340,9 @@ class WebExportPanel(QtWidgets.QWidget):
         menu.addSeparator()
         self.cb_jev = menu.addAction("Ask Jev about unknown shaders")  # part of Check, not of the page
         self.cb_jev.setCheckable(True)
-        self.cb_jev.setChecked(True)
-        self.cb_jev.setToolTip("Sends the node names to TypeSafe Jev. Does nothing unless TYPESAFE_API_KEY is set.")
+        self.cb_jev.setChecked(api.ASK_JEV)
+        self.cb_jev.setToolTip("Sends the type names of shaders Web Export doesn't know, and their input names, to TypeSafe.\n"
+                               "No files, paths or values. Needs TYPESAFE_API_KEY.")
         menu.setToolTipsVisible(True)
         self.btn_more.setMenu(menu)
 
@@ -791,8 +800,18 @@ def create_panel(pane_tab=None) -> WebExportPanel:
     return WebExportPanel(pane_tab=pane_tab)
 
 
+def _window_size() -> tuple[int, int]:
+    """Room for about eight findings at Houdini's UI scale, and never more than the screen has."""
+    width, height = (round(n * _ui_scale()) for n in WINDOW)
+    screen = QtGui.QGuiApplication.primaryScreen()
+    if screen is not None:
+        room = screen.availableGeometry()
+        width, height = min(width, round(room.width() * 0.9)), min(height, round(room.height() * 0.9))
+    return width, height
+
+
 def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | None:
-    """The open panel, else a new tab beside the scene graph or parameters, else a floating window."""
+    """The open panel, wherever the artist has put it, else a new window."""
     hou = _try_hou()
     desktop = hou.ui.curDesktop() if hou is not None and hasattr(getattr(hou, "ui", None), "curDesktop") else None
     if desktop is None:
@@ -808,19 +827,12 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
     iface = hou.pypanel.interfaces().get(interface_name)
     if iface is None:
         return None
-    tab = None
-    # The Solaris desktop's scene graph calls itself a DetailsView. Parameters come last, so they stay in view.
-    for name in ("SceneGraphTree", "DetailsView", "Parm"):
-        kind = getattr(hou.paneTabType, name, None)
-        beside = next((t for t in tabs if kind is not None and t.type() == kind and t.pane() is not None), None)
-        if beside is not None:
-            tab = beside.pane().createTab(hou.paneTabType.PythonPanel)
-            break
-    if tab is None:
-        window = desktop.createFloatingPanel(hou.paneTabType.PythonPanel)
-        window.setSize((620, 820))
-        window.setName("Web Export")
-        tab = window.paneTabs()[0]
+    # Always a window of its own. Adding a Python tab to a pane has crashed Houdini 22.0.508, with SideFX's
+    # own panels too, and in the Solaris desktop it would cover the scene graph a row selects in.
+    window = desktop.createFloatingPanel(hou.paneTabType.PythonPanel)
+    window.setSize(_window_size())
+    window.setName("Web Export")
+    tab = window.paneTabs()[0]
     tab.setActiveInterface(iface)
     tab.setIsCurrentTab()
     # Houdini may build the widget a moment later; then the panel that just came up is the one

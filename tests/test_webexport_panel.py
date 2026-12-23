@@ -128,6 +128,41 @@ class PanelTests(unittest.TestCase):
         self.assertEqual([b.text() for b in (self.panel.btn_check, self.panel.btn_export, self.panel.btn_preview)
                           if b.isDefault()], ["Export"])
 
+    def test_a_wide_pane_keeps_the_marks_near_the_words(self):
+        self.panel.resize(1800, 500)
+        self.panel.show()
+        QtWidgets.QApplication.processEvents()
+        self.assertLessEqual(self.panel.scroll.width(), self.widget.MEASURE)
+
+    def test_opening_never_adds_a_tab_to_a_pane(self):
+        desktop = mock.MagicMock()
+        desktop.paneTabs.return_value = []
+        fake = mock.MagicMock()
+        fake.ui.curDesktop.return_value, fake.ui.paneTabs.return_value = desktop, []
+        fake.ui.globalScaleFactor.return_value = 3.0
+        with mock.patch.dict(sys.modules, {"hou": fake}):
+            self.widget.open_panel()
+        desktop.createFloatingPanel.assert_called_once()
+        width, height = desktop.createFloatingPanel.return_value.setSize.call_args.args[0]
+        room = QtWidgets.QApplication.primaryScreen().availableGeometry()
+        self.assertTrue(width < room.width() and height < room.height(), "bigger than the screen")
+
+    def test_nothing_goes_to_jev_unless_asked(self):
+        node, census = self.export_node(DIRTY), self.widget.api.web_census  # the panel's own copy: setUp reloads modules
+        with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "x"}), mock.patch.object(census.jev, "ask") as ask:
+            self.panel.set_target_node(node, auto_check=True)
+            from webexport import hou_node
+            hou_node.on_check({"node": node})
+            ask.assert_not_called()
+            ask.return_value = (None, "")
+            self.panel.cb_jev.setChecked(True)
+            self.panel.run_check()
+            ask.assert_called_once()
+            sent = str(ask.call_args.args)
+            self.assertIn("ND_image_color3", sent)
+            self.assertNotIn("/scene", sent)
+            self.assertNotIn("wood.png", sent)
+
     def test_no_python_reference_to_a_qt_style(self):
         # Qt deletes a style when a host changes its sheet; a Python wrapper left behind crashes Houdini
         source = (Path(self.widget.__file__)).read_text(encoding="utf-8")

@@ -129,6 +129,11 @@ def _assess(stage: Usd.Stage, fmt: str, facts, jev_on: bool):
     raise ValueError(f"unknown format {fmt!r}")
 
 
+# Whether the node and the panel ask TypeSafe's Jev about shaders the rules don't know. It leaves the
+# machine, so it is off until the artist turns it on. What is sent: shader type names and input names.
+ASK_JEV = False
+
+
 def check(stage: Usd.Stage, formats=FORMATS, jev_on: bool = True) -> list[LossReport]:
     """The LossReport for each format. Writes nothing to the export folder."""
     formats = _formats(formats)

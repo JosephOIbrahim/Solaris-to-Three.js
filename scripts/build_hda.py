@@ -86,7 +86,9 @@ def parm_group():
             script_callback_language=hou.scriptLanguage.Python))
 
     # the answer. A label, so it can't be typed over; a button's callback writes the string it shows.
-    ptg.append(hou.LabelParmTemplate("status_line", "Status", column_labels=('`chs("status")`',)))
+    # "block" is Houdini's message look: a plain label centres its text, far from the word Status.
+    ptg.append(hou.LabelParmTemplate("status_line", "Status", column_labels=('`chs("status")`',),
+                                     tags={"sidefx::look": "block"}))
     ptg.append(hou.StringParmTemplate("status", "status", 1, default_value=(NOT_CHECKED,), is_hidden=True))
     ptg.append(hou.SeparatorParmTemplate("sep_answer"))
 

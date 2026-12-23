@@ -22,7 +22,7 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 
 - **Main menu (`Web Export`, before Help):** **Add Web Export Node**, **Open the Panel**, **Check**, **Export**, **Preview**, **Show the Shelf** and **Check the Installation...**.
 - **Shelf (`Web Export`):** choose **Show the Shelf** in the menu once and it stays in your shelf set. Five tools: **Add Node** adds the node below the selected or display LOP, **Panel** opens the panel, and **Check**, **Export** and **Preview** do what the panel's buttons do, in the panel.
-- **Python Panel (`Web Export`):** opens as a tab beside the scene graph, or from any pane's `+ -> New Pane Tab Type -> Web Export`. It follows the node you select in `/stage`.
+- **Python Panel (`Web Export`):** opens in a window of its own, or from any pane's `+ -> New Pane Tab Type -> Web Export`. Save your scene before you dock it: adding a Python Panel tab, of any kind, has crashed Houdini 22.0.508. It follows the node you select in `/stage`.
   - Each row is one thing in the scene, with a mark per format: a full circle stops the export, a half circle looks different, a ring is handled, a dash is not reported.
   - Click a prim to select it in the scene graph. Click a file to copy its path.
   - The format names above the marks turn formats on and off, and write the node's toggles.
@@ -85,7 +85,7 @@ GO             Nothing found that stops it. Open it in the viewer.
 
 Each finding names the feature, the count and up to three examples, then what it becomes and the fix where there is one. The profile starts from the web census findings and uses the same words, so [census.md](census.md) is the reference for the common `x` fixes.
 
-**The verdict is code's, not a model's.** USD supplies the facts, the census rules decide the verdict, and Jev only judges whether an unrecognised shader node is portable MaterialX. Without a key, or if Jev fails, those nodes are marked for your eyes and the report still runs.
+**The verdict is code's, not a model's.** USD supplies the facts, the census rules decide the verdict, and Jev only judges whether an unrecognised shader node is portable MaterialX. In the node and the panel Jev is off until you tick **More > Ask Jev about unknown shaders** in the panel, which covers the panel's own Check and Export. It is sent shader type names and input names, never files, paths or values. Without it, without a key, or if Jev fails, those nodes are marked for your eyes and the report still runs.
 
 What usually blocks:
 

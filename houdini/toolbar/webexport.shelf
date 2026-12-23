@@ -21,7 +21,7 @@ webexport_shelf.add_web_export_node(kwargs)]]></script>
   </tool>
 
   <tool name="webexport_open_panel" label="Panel" icon="webexport_tool_panel">
-    <helpText><![CDATA[Opens the Web Export panel beside the scene graph: check, fix, export and preview in one place.]]></helpText>
+    <helpText><![CDATA[Opens the Web Export panel: check, fix, export and preview in one place.]]></helpText>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.open_report_panel(kwargs)]]></script>
   </tool>
