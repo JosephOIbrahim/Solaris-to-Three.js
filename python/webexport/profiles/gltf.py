@@ -23,7 +23,8 @@ from ..inventory import Inventory, animated_attributes, xform_animated
 from ..lights import AREA, DOMES, PUNCTUAL, read_light, sky_image
 from ..meshes import stage_time_code
 from ..report import LossItem
-from .shared import left_behind_items, one_frame_items, stage_items
+from ..surfaces import gltf_maps
+from .shared import left_behind_items, one_frame_items, stage_items, translated_items, translations
 
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
 
@@ -43,7 +44,7 @@ class GltfProfile:
 
     # -- the pieces ------------------------------------------------------------------
     def _images(self) -> list[LossItem]:
-        material_images = {t for m in self.inv.materials for t in m.textures}
+        material_images = {t for m in self.inv.materials if m.path not in self.looks for t in m.textures}
         items = []
         bad = [t.path for t in self.inv.textures
                if t.path in material_images and not t.is_udim and t.ext not in EMBEDDABLE]
@@ -64,6 +65,7 @@ class GltfProfile:
                                "part of the stage does not load", "fix or remove the broken reference, payload or sublayer"))
         good = [t.path for t in self.inv.textures
                 if t.path in material_images and not t.is_udim and t.exists and t.ext in EMBEDDABLE]
+        good += sorted({ref.path.as_posix() for look in self.looks.values() for ref in gltf_maps(look)[0].values()} - set(good))
         if good:
             items.append(_item("note", "embedded_image", good, "embedded in the .glb, PNG or JPEG unchanged"))
         return items
@@ -100,7 +102,8 @@ class GltfProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
-        return items + left_behind_items(self.inv) + (one_frame_items(self.stage) if self.stage is not None else [])
+        items += translated_items(self.looks, self.inv) + left_behind_items(self.inv, self.stage, self.name, self.looks)
+        return items + (one_frame_items(self.stage) if self.stage is not None else [])
 
     def _lights(self) -> list[LossItem]:
         """Punctual lights are glTF's own. Area lights and the dome travel as extras, and only the
@@ -165,12 +168,12 @@ class GltfProfile:
         cameras = [c.path for c in self.inv.cameras if c.projection != "perspective"]
         if cameras:
             items.append(_item("changes", "orthographic_camera", cameras, "written as perspective"))
-        materialx = [m.path for m in self.inv.materials if m.kind == "materialx"]
+        materialx = [m.path for m in self.inv.materials if m.kind == "materialx" and m.path not in self.looks]
         if materialx:
             items.append(_item("changes", "materialx", materialx,
                                "its UsdPreviewSurface, else plain values and images",
                                "bind a UsdPreviewSurface, or accept the approximation"))
-        other = [m.path for m in self.inv.materials if m.kind == "other"]
+        other = [m.path for m in self.inv.materials if m.kind == "other" and m.path not in self.looks]
         if other:
             items.append(_item("changes", "shader_not_read", other,
                                "renderer-specific or unbound shader falls back to default colour",
@@ -187,6 +190,7 @@ class GltfProfile:
     # -- the contract ----------------------------------------------------------------
     def assess(self, inv: Inventory) -> list[LossItem]:
         self.inv = inv
+        self.looks = translations(self.stage, inv, stage_time_code(self.stage)) if self.stage is not None else {}
         items = self._images() + self._geometry() + self._lights() + self._composition()
         if self.stage is not None:
             items += stage_items(self.stage, inv, self.name, stage_time_code(self.stage))

@@ -13,7 +13,7 @@ from .inventory import _bound_material as bound_material
 from .progress import tick
 from .surfaces import attr_value
 
-__all__ = ["attr_value", "bound_material", "display_color", "drawn", "instance_groups", "is_visible",
+__all__ = ["attr_value", "mean_depth", "bound_material", "display_color", "drawn", "instance_groups", "is_visible",
            "material_parts", "prototype_paths", "prototype_prims", "prototype_xform", "select_faces",
            "stage_time", "stage_time_code",
            "triangulate_corners", "under"]
@@ -269,3 +269,30 @@ def triangulate_corners(counts, indices, reverse: bool = False,
             tri_faces += (face, face, face)
         cursor += count
     return tri_points, tri_corners, tri_faces
+
+
+def mean_depth(points, tri_points) -> float:
+    """How far light travels through a closed shape, on average: four volumes over its area.
+
+    RenderMan traces the real shape. glTF's glass wants one number, and this is the exact mean for any
+    convex solid (Cauchy). 0 for an open shape, which has no inside: it is drawn as a thin sheet.
+    """
+    edges: dict[tuple[int, int], int] = {}
+    volume = area = 0.0
+    where: dict[tuple, int] = {}  # points at the same place are one point: a cube with split corners is still closed
+    weld = [where.setdefault((round(p[0], 6), round(p[1], 6), round(p[2], 6)), i) for i, p in enumerate(points)]
+    origin = points[tri_points[0]] if tri_points else None
+    for i in range(0, len(tri_points), 3):
+        ids = [weld[k] for k in tri_points[i:i + 3]]
+        a, b, c = (points[k] - origin for k in ids)
+        cross = Gf.Cross(b - a, c - a)
+        size = cross.GetLength()
+        if size == 0.0:
+            continue
+        area += size / 2.0
+        volume += Gf.Dot(a, Gf.Cross(b, c)) / 6.0
+        for u, v in zip(ids, ids[1:] + ids[:1]):
+            edges[(u, v)] = edges.get((u, v), 0) + 1
+    if not area or any(edges.get((v, u), 0) != n for (u, v), n in edges.items()):
+        return 0.0
+    return 4.0 * abs(volume) / area

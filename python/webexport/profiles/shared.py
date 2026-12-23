@@ -12,7 +12,7 @@ from ..inventory import Inventory, one_frame_only
 from ..lights import AREA, PUNCTUAL, light_linked, lost_shaping
 from ..meshes import attr_value, display_color, drawn, material_parts
 from ..report import LossItem, LossReport
-from ..surfaces import losses, read_surface
+from ..surfaces import MATERIALS, STAND_IN, losses, read_look, stand_in_wanted
 
 NAMES = {"gltf": "glTF", "x3d": "X3D"}
 
@@ -31,9 +31,12 @@ def material_losses(stage: Usd.Stage, inv: Inventory, fmt: str, tc: Usd.TimeCode
     out = {}
     for fact in inv.materials:
         prim = stage.GetPrimAtPath(fact.path)
-        if fact.kind == "other" or not prim:
+        if not prim:
             continue
-        lost = losses(read_surface(UsdShade.Material(prim), tc), fmt)
+        look = read_look(UsdShade.Material(prim), tc, fmt)
+        if fact.kind == "other" and not look.source:
+            continue
+        lost = losses(look, fmt)
         if lost:
             out[fact.path] = lost
     return out
@@ -51,21 +54,60 @@ def one_frame_items(stage) -> list[LossItem]:
                   "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export")] if frozen else []
 
 
-ROWS = 12  # past this many materials, one row for all of them: a RenderMan shot has it on every one
+def translations(stage: Usd.Stage | None, inv: Inventory, tc: Usd.TimeCode) -> dict:
+    """material path -> its look, for each one glTF draws from the renderer's own surface."""
+    looks = {}
+    for fact in inv.materials if stage is not None else ():
+        prim = stage.GetPrimAtPath(fact.path)
+        if prim and (look := read_look(UsdShade.Material(prim), tc)).source:
+            looks[fact.path] = look
+    return looks
 
 
-def left_behind_items(inv: Inventory) -> list[LossItem]:
-    """Each material whose own renderer's surface gives way to the stand-in beside it."""
+def translated_items(looks: dict, inv: Inventory) -> list[LossItem]:
+    """One row for each thing to know about translated materials, naming every material it is true of.
+
+    The lists come from the same Surface the writer puts in the file.
+    """
+    beside = {m.path for m in inv.materials if m.kind != "other"}
+    rows: dict[tuple, list[str]] = {}
+    for path, look in looks.items():
+        parts = ["glass: it bends what is behind it, but shows no other glass through it, and has no caustics or shadow"
+                 if look.transmission > 0.0 else "the nearest web material"]
+        if look.transmission > 0.0 and not look.thin:
+            parts.append("thickness is estimated from the shape")
+        parts += look.approx
+        lost = losses(look, "gltf")
+        if lost:
+            parts.append("left out: " + ", ".join(lost))
+        rows.setdefault((look.source, "; ".join(parts), path in beside), []).append(path)
+    return [_item("changes", "renderer_translated", paths, f"{source} translated to {what}",
+                  f"compare it with your render. To use its stand-in instead, set {MATERIALS} to {STAND_IN} on the material"
+                  if has_stand_in else "compare it with your render", len(inv.materials))
+            for (source, what, has_stand_in), paths in rows.items()]
+
+
+def left_behind_items(inv: Inventory, stage: Usd.Stage | None = None, fmt: str = "", looks: dict | None = None) -> list[LossItem]:
+    """The materials whose own renderer's surface gives way to the stand-in beside it: one row per reason."""
+    looks = looks or {}
     found: dict[str, list[str]] = {}  # what to say -> materials
     for m in inv.materials:
-        if m.left_behind:
-            stand_in = "UsdPreviewSurface" if m.kind == "preview" else "MaterialX surface"
-            found.setdefault(f"the web can't draw its {' or '.join(m.left_behind)}, so it shows the {stand_in} beside it. "
-                             "Check that it looks right", []).append(m.path)
-    becomes = "the stand-in beside it; refraction and other effects only the renderer has are not carried over"
-    many = sum(map(len, found.values())) > ROWS
-    return [_item("changes", "renderer_surface", paths, becomes, say, len(inv.materials))
-            for say, materials in found.items() for paths in ([materials] if many else [[p] for p in materials])]
+        if not m.left_behind or m.path in looks:
+            continue
+        stand_in = "UsdPreviewSurface" if m.kind == "preview" else "MaterialX surface"
+        theirs = " or ".join(m.left_behind)
+        why = read_look(UsdShade.Material(stage.GetPrimAtPath(m.path))).blocked if stage is not None and fmt == "gltf" else []
+        chosen = fmt == "gltf" and stage is not None and stand_in_wanted(UsdShade.Material(stage.GetPrimAtPath(m.path)))
+        if chosen:
+            say = f"{MATERIALS} asks for the {stand_in}, so its {theirs} is not used"
+        elif why:
+            say = (f"its {theirs} can't be translated because of {', '.join(why)}, so it shows the {stand_in} beside it. "
+                   "Bake that to a PNG or JPEG file to have it translated")
+        else:
+            say = f"the web can't draw its {theirs}, so it shows the {stand_in} beside it. Check that it looks right"
+        found.setdefault(say, []).append(m.path)
+    return [_item("changes", "renderer_surface", paths, "the stand-in beside it, which only looks like the render if someone made it so",
+                  say, len(inv.materials)) for say, paths in found.items()]
 
 
 def linked_items(stage: Usd.Stage, lights: list) -> list[LossItem]:
@@ -99,7 +141,7 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
                 continue
             key = str(material.GetPath())
             if key not in surfaces:
-                surfaces[key] = bool(read_surface(material, tc).maps)
+                surfaces[key] = bool(read_look(material, tc, fmt).maps)
             mapped = mapped or surfaces[key]
         if bare:
             opacity = primvars.FindPrimvarWithInheritance("displayOpacity")
@@ -125,7 +167,8 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
     if no_uv:
         items.append(_item("changes", "no_uv", no_uv, "its texture cannot be placed without UVs",
                            "add UVs in Houdini"))
-    lost = material_losses(stage, inv, fmt, tc)
+    told = translations(stage, inv, tc) if fmt == "gltf" else {}  # their own rows say what they lose
+    lost = {path: names for path, names in material_losses(stage, inv, fmt, tc).items() if path not in told}
     if lost:
         items.append(_material_item(lost, fmt))
     shaped = {}

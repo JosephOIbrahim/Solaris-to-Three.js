@@ -191,6 +191,18 @@ class PreviewButton(unittest.TestCase):
 
 
 class VendoredThree(unittest.TestCase):
+    def test_the_glass_shader_still_has_what_the_page_builds_on(self):
+        """The page adds light to three's own glass. If a new three renames these, glass goes black again."""
+        three = (ROOT / "viewer/page/three/three.module.js").read_text(encoding="utf-8")
+        page = (ROOT / "viewer/page/solaris-three.js").read_text(encoding="utf-8")
+        for text in ("#include <transmission_pars_fragment>", "#include <transmission_fragment>", "#include <begin_vertex>"):
+            self.assertIn(text, page)
+            self.assertIn(text, three)
+        for text in ("RE_Direct_Physical(", "RE_Direct_RectArea_Physical(", "LTC_Uv(", "LTC_Evaluate(", "D_GGX(",
+                     "V_GGX_SmithCorrelated(", "EnvironmentBRDF(", "getVolumeTransmissionRay(", "volumeAttenuation("):
+            self.assertIn(text, page)
+            self.assertRegex(three, r"(void|vec2|vec3|float) " + text.replace("(", r"\("))
+
     def test_copies_match_the_installed_package(self):
         spec = importlib.util.spec_from_file_location("vendor_three", ROOT / "tools" / "vendor_three.py")
         vendor = importlib.util.module_from_spec(spec)

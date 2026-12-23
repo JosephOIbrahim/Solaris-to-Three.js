@@ -7,7 +7,7 @@ dropped in one place and forgotten in the other.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from pxr import Usd, UsdShade
@@ -35,11 +35,32 @@ class Surface:
     emissive: tuple = (0.0, 0.0, 0.0)
     maps: dict[str, MapRef] = field(default_factory=dict)  # color, metal, rough, opacity, emissive, normal, occlusion
     lost: list[str] = field(default_factory=list)          # inputs no flat format gets
+    # Only glTF holds the rest, and only renderman.py fills it in.
+    tint: tuple = (1.0, 1.0, 1.0)      # what the colour map is multiplied by
+    transmission: float = 0.0
+    thin: bool = False                 # a sheet: light passes without bending
+    fade_color: tuple = (1.0, 1.0, 1.0)
+    fade_distance: float = 0.0         # in stage units; 0 is clear all the way through
+    ior: float = 1.5
+    specular: float = 1.0
+    specular_color: tuple = (1.0, 1.0, 1.0)
+    coat: float = 0.0
+    coat_rough: float = 0.0
+    sheen_color: tuple = (0.0, 0.0, 0.0)
+    sheen_rough: float = 0.0
+    film: float = 0.0
+    film_ior: float = 1.3
+    film_thickness: float = 0.0        # nanometres
+    diffuse_rough: float = 0.0
+    source: str = ""                   # the renderer's surface this was translated from
+    approx: list[str] = field(default_factory=list)   # in the file, but it will not look the same
+    blocked: list[str] = field(default_factory=list)  # why a stand-in is better than this translation
 
     def look(self) -> str:
         """Everything that is drawn, for telling two variant looks apart."""
-        return repr((self.base, self.metal, self.rough, self.opacity, self.threshold, self.emissive,
-                     sorted(self.maps.items())))
+        said = ("lost", "approx", "blocked", "source")
+        return repr([(f.name, sorted(self.maps.items()) if f.name == "maps" else getattr(self, f.name))
+                     for f in fields(self) if f.name not in said])
 
 
 # input name -> the slot it fills, per shader family
@@ -121,7 +142,7 @@ def resolve_asset(attr, asset, tc: Usd.TimeCode) -> Path | None:
     return raw
 
 
-def _upstream(start) -> list[UsdShade.Shader]:
+def upstream(start) -> list[UsdShade.Shader]:
     """Every shader feeding an input, nearest first. Cycle-safe."""
     visited: set[str] = set()
     queue, shaders = [start], []
@@ -174,7 +195,7 @@ def _map(inp, slot: str, tc) -> tuple[MapRef | None, list[str]]:
         value = input_value(shader.GetInput(name), tc)
         return value is not None and not _is(value, rest)
 
-    for shader in _upstream(inp):
+    for shader in upstream(inp):
         shader_id = str(shader.GetShaderId() or "")
         if not shader_id.startswith(_ROUTING):
             lost.append(f"through {shader_id or shader.GetPrim().GetName()}")
@@ -220,7 +241,47 @@ def surface_shader(material):
     return None
 
 
+MATERIALS = "web:materials"  # on a Material, or on /WebSettings for the whole stage
+STAND_IN = "standin"
+
+
+def stand_in_wanted(material) -> bool:
+    """True when the artist asked for the stand-in, on the material itself or for the whole stage."""
+    prim = material.GetPrim()
+    for owner in (prim, prim.GetStage().GetPrimAtPath("/WebSettings")):
+        attr = owner.GetAttribute(MATERIALS) if owner else None
+        value = attr.Get() if attr else None
+        if value:
+            return str(value) == STAND_IN
+    return False
+
+
+def read_look(material, tc: Usd.TimeCode = Usd.TimeCode.Default(), fmt: str = "gltf") -> Surface:
+    """The surface a format draws. glTF has glass and coats, so it takes the renderer's own surface when
+    that can be translated; every other format takes the stand-in beside it.
+
+    A translation whose main colour or roughness cannot be read gives way to the stand-in, and the
+    result's `blocked` says why. With no stand-in, a flat translation is still better than grey.
+    """
+    from .renderman import translate
+    look = translate(material, tc) if fmt == "gltf" and material else None
+    if look is None:
+        return read_surface(material, tc)
+    if surface_shader(material) is None or not _web_reads(surface_shader(material)):
+        return look
+    if not look.blocked and not stand_in_wanted(material):
+        return look
+    stand_in = read_surface(material, tc)
+    stand_in.blocked = look.blocked
+    return stand_in
+
+
+def _web_reads(shader) -> bool:
+    return str(shader.GetShaderId() or "").startswith(("UsdPreviewSurface", "ND_"))
+
+
 def read_surface(material, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> Surface:
+    """The surface the web's own shading models describe: UsdPreviewSurface, or MaterialX."""
     out = Surface()
     shader = surface_shader(material)
     if not shader:
@@ -240,7 +301,7 @@ def read_surface(material, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> Surface
         value = input_value(inp, tc)
         if value is not None:
             values[slot] = value
-        if not inp.HasConnectedSource() or not _upstream(inp):
+        if not inp.HasConnectedSource() or not upstream(inp):
             continue
         ref, lost = _map(inp, slot, tc)
         out.lost += [f"{name} {what}" for what in lost]
@@ -290,7 +351,7 @@ def read_surface(material, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> Surface
         if not inp:
             continue
         value = input_value(inp, tc)
-        connected = inp.HasConnectedSource() and _upstream(inp)
+        connected = inp.HasConnectedSource() and upstream(inp)
         if connected or (value is not None and abs(float(value) - neutral) > 1e-6):
             out.lost.append(name)
     return out

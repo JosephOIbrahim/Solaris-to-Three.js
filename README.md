@@ -43,7 +43,7 @@ In plain words, Hydra works like a lens mount. Karma is one lens on it, and this
 | Format | What the file keeps | Where to open it |
 |:---|:---|:---|
 | USD Folder | The root layer, payloads, references and textures, relative paths, and `/WebSettings` | `viewer/index.html`, through OpenUSD 26.05 in WebAssembly and the Hydra delegate |
-| glTF (`.glb`) and its page | Meshes, PBR materials, embedded PNG and JPEG textures, a camera, punctual lights, and rect lights and the dome for the page, `EXT_mesh_gpu_instancing`, `KHR_materials_variants`, and LINEAR animation samplers | `<name>.html`, written beside it: three.js only, no install, any static host ([card](docs/three-page.md)) |
+| glTF (`.glb`) and its page | Meshes, PBR materials, [RenderMan's PxrSurface translated, glass included](docs/renderman.md), embedded PNG and JPEG textures, a camera, punctual lights, and rect lights and the dome for the page, `EXT_mesh_gpu_instancing`, `KHR_materials_variants`, and LINEAR animation samplers | `<name>.html`, written beside it: three.js only, no install, any static host ([card](docs/three-page.md)) |
 | X3D (`.x3d`) | `Transform`, `Shape` and `IndexedFaceSet`, `PhysicalMaterial`, a `Switch` per look, `DEF`/`USE` instancing, and a `TimeSensor` with interpolators and `ROUTE` | `viewer/players/x3d.html`, X_ITE 16.7.1 |
 | USDZ (`.usdz`) | The USD folder packed into one archive by `UsdUtils.CreateNewUsdzPackage`, with composition, variants, instancing and subdivision intact | Quick Look or another USD app; Quick Look is untested here |
 

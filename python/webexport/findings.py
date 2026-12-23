@@ -61,6 +61,7 @@ TITLES = {
     "unrecognised_shader": "Shader node to check by eye",
     "renderer_only_shader": "Renderer-only shader",
     "renderer_surface": "Renderer material shown as its stand-in",
+    "renderer_translated": "Renderer material translated",
     "shader_not_read": "Shader can't be read",
     "unbound_mesh": "Mesh has no material",
     "display_color": "Display colour flattened",
@@ -83,7 +84,7 @@ TITLES = {
 
 # topic -> what its things are, for a row about many of them. A file is always named.
 NOUNS = {
-    **dict.fromkeys(("renderer_surface", "shader_not_read", "materialx", "material_input"), "materials"),
+    **dict.fromkeys(("renderer_surface", "renderer_translated", "shader_not_read", "materialx", "material_input"), "materials"),
     **dict.fromkeys(("area_light", "approximated_light", "ignored_light", "light_dropped", "light_not_read",
                      "light_shaping", "light_linking", "rect_light", "disk_light", "punctual_light"), "lights"),
     **dict.fromkeys(("subdivision", "unbound_mesh", "no_uv", "materialx_no_uv", "skinning", "display_color"), "meshes"),

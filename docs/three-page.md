@@ -23,6 +23,7 @@ A glTF export is a folder you can put on any web host. Nothing in it needs Node,
 - The stage through its own camera, whole frame visible at any window shape. Drag to orbit.
 - The dome as sky and reflections, rect and disk lights as area lights, and sphere, spot and distant lights in the units of [lighting.md](lighting.md).
 - The title and one word per look, set on the picture. The look you see is underlined. **Show Title and Look Buttons** off leaves the picture alone.
+- RenderMan's PxrSurface and PxrDisneyBsdf, translated: see [renderman.md](renderman.md). Lights shine through glass.
 - Shadows from up to four sphere, spot or distant lights.
 
 ## What it does not show
@@ -30,6 +31,7 @@ A glTF export is a folder you can put on any web host. Nothing in it needs Node,
 The loss report lists these per stage, before you export.
 
 - Shadows from area lights. three.js has none.
+- Glass through glass, caustics, and the shadow of glass.
 - MaterialX graphs. Constants and image maps travel; procedural nodes do not.
 - Variants that change geometry. Only looks switch.
 - Subdivision. The cage ships.

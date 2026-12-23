@@ -48,10 +48,12 @@ def rows(live, feature="renderer_surface"):
 class RendererSurfaceTest(unittest.TestCase):
     def test_renderman_beside_a_preview_surface(self):
         [row] = rows(stage("", "ri"))
-        self.assertEqual((row.severity, row.things, set(row.formats)), ("changes", ["/scene/glass0"], set(api.FORMATS)))
+        self.assertEqual((row.severity, row.things, set(row.formats)), ("changes", ["/scene/glass0"], set(api.FORMATS) - {"gltf"}))
         [fix] = row.fixes
         self.assertIn("RenderMan PxrSurface", fix)
         self.assertIn("shows the UsdPreviewSurface", fix)
+        [row] = rows(stage("", "ri"), "renderer_translated")  # glTF draws the PxrSurface itself
+        self.assertEqual((row.things, set(row.formats)), (["/scene/glass0"], {"gltf"}))
 
     def test_it_never_holds_an_export_back(self):
         self.assertEqual({r.verdict for r in api.check(stage("", "ri"), jev_on=False)}, {"GO, WITH NOTES"})
@@ -62,10 +64,10 @@ class RendererSurfaceTest(unittest.TestCase):
         for words in ("Arnold standard_surface", "studio StudioGlass", "shows the MaterialX surface"):
             self.assertIn(words, fix)
 
-    def test_one_row_per_material_until_there_are_too_many_to_read(self):
-        self.assertEqual([f.things for f in rows(stage("", "ri", materials=3))],
-                         [["/scene/glass0"], ["/scene/glass1"], ["/scene/glass2"]])
-        [row] = rows(stage("", "ri", materials=30))
+    def test_one_row_names_every_material_it_is_true_of(self):
+        [row] = rows(stage("", "arnold", materials=3))
+        self.assertEqual(row.things, ["/scene/glass0", "/scene/glass1", "/scene/glass2"])
+        [row] = rows(stage("", "arnold", materials=30))
         self.assertEqual(row.count, 30)
 
     def test_only_a_renderer_surface_is_reported_as_unreadable(self):
@@ -73,7 +75,7 @@ class RendererSurfaceTest(unittest.TestCase):
         self.assertEqual(rows(live), [])  # there is no stand-in
         [row] = rows(live, "shader_not_read")
         self.assertEqual((row.severity, row.things, set(row.formats)),
-                         ("changes", ["/scene/glass0"], {"gltf", "x3d", "usdz"}))
+                         ("changes", ["/scene/glass0"], {"x3d", "usdz"}))
         folder = api.check(live, ["usd_folder"], jev_on=False)[0]
         self.assertIn("PxrSurface", [e for i in folder.items if i.severity == "changes" for e in i.examples])
 

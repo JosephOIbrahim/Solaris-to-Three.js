@@ -15,6 +15,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `viewer/page/three/`, the parts of three r187 the page imports, copied from npm by `tools/vendor_three.py`.
 - `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
+- **RenderMan materials are translated for glTF.** PxrSurface, an unlayered PxrLayerSurface and PxrDisneyBsdf become the closest glTF material: glass, coat, sheen, metal, thin film and glow. The report says what each one approximates and what it leaves out, from the values that went into the file. `web:materials = "standin"`, on a material or on `/WebSettings`, uses the UsdPreviewSurface or MaterialX surface beside it instead. The table is `docs/renderman.md`.
+- **Lights shine through glass in the exported page.** three.js leaves glass black in front of a softbox. Each light is now looked up through the glass and off the inside of its back.
 - **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own, and is no longer in the pane tab menus: docking a Python Panel has crashed Houdini 22.0.508.
 - **Preview from any output folder**, with no Node.js, in your browser: `webexport.preview` serves the export folder to this machine only.
 - **Check and Export show their progress and stop on Esc**. The panel says "Checking." or "Exporting." and the step it is on, painted before the first long call. The buttons on the node do the same in a small window. A stopped Check keeps the last answer. A stopped Export never leaves a format half written: glTF and X3D are built in memory and stop at once, USD Folder and USDZ finish first.
@@ -26,6 +28,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Changed
 
+- Materials that show a stand-in for the same reason share one row in the report, with a count, instead of a row each.
+- Glass casts no shadow in the exported page.
 - **Preview** opens the three.js page when glTF is ticked and USD Folder is not.
 - **The node's parameters, in the order you need them.** Check, Export and Preview come first, then a Status line with the answer, the formats and the folder. Page Settings and Full Report start closed. No parameter was renamed, so scenes and scripts keep working.
 - **A failed check no longer empties the viewport.** The node warns where it used to raise an error, and passes the stage through. Export still writes nothing for a format that is held back.

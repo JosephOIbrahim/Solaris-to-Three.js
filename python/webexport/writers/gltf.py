@@ -19,6 +19,7 @@ and ExportResult.validated both use it. What was drawn and what was written are 
 from __future__ import annotations
 
 import array
+import functools
 import itertools
 import json
 import math
@@ -33,13 +34,13 @@ from pxr import Gf, Usd, UsdGeom
 from .. import images
 from ..lights import (AREA, DOMES, PUNCTUAL, area_light, casts_shadow, is_light, punctual_intensity,
                       read_light, sky_image, sky_rotation)
-from ..meshes import (bound_material, display_color, instance_groups, is_visible, material_parts,
+from ..meshes import (bound_material, display_color, instance_groups, is_visible, material_parts, mean_depth,
                       prototype_paths, prototype_prims, prototype_xform, select_faces,
                       stage_time, stage_time_code, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
 from ..progress import finish_first, tick
 from ..report import LossReport
-from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
+from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_look, usable_as_is
 from .base import ExportResult
 from .page import page_title, write_page
 
@@ -73,6 +74,7 @@ class _Glb:
         self._textures: dict[tuple, int] = {}
         self.variants: list[str] = []  # KHR_materials_variants names, in the order they are met
         self.selected: list[str] = []  # the ones the stage was saved with
+        self.metres = 1.0  # per stage unit
 
     def view(self, data: bytes, target: int | None = None) -> int:
         while len(self.bin) % 4:
@@ -139,15 +141,21 @@ class _Glb:
         return self.texture((str(path.resolve()),), path.name, IMAGE_TYPES[path.suffix.lower()], ref.wrap,
                             path.read_bytes)
 
-    def material(self, material, label: str, look: Surface, tag: str = "", double_sided: bool = False) -> int:
+    def material(self, material, label: str, look: Surface, tag: str = "", double_sided: bool = False,
+                 thickness: float = 0.0) -> int:
         key = ((str(material.GetPath()) if material else f"default:{label}")
                + (f"|{tag}" if tag else "")
                + ("|ds" if double_sided else ""))
+        if look.transmission > 0.0 and not look.thin:  # glass is as thick as the shape it is on
+            thickness = float(f"{thickness:.4g}")
+            key += f"|{thickness}"
+        else:
+            thickness = 0.0
         if key in self._materials:
             return self._materials[key]
         maps, _ = gltf_maps(look)
         # A connected input replaces its fallback value in USD, so a map is never tinted by it.
-        base = (1.0, 1.0, 1.0) if "color" in maps else look.base
+        base = look.tint if "color" in maps else look.base
         opacity = 1.0 if "opacity" in maps else look.opacity
         rough, metal = maps.get("rough"), maps.get("metal")
         pbr: dict = {"baseColorFactor": [*base, opacity],
@@ -180,12 +188,43 @@ class _Glb:
                 entry["emissiveTexture"] = self.image(maps["emissive"])
             if peak > 1.0:
                 entry["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": peak}}
-                self.extension("KHR_materials_emissive_strength")
+        entry.setdefault("extensions", {}).update(self.physical(look, thickness))
+        for name in entry["extensions"]:
+            self.extension(name)
+        if not entry["extensions"]:
+            del entry["extensions"]
         if double_sided:
             entry["doubleSided"] = True
         self.doc["materials"].append(entry)
         self._materials[key] = len(self.doc["materials"]) - 1
         return self._materials[key]
+
+    def physical(self, look: Surface, thickness: float) -> dict:
+        """The KHR_materials extensions a look needs, and no others."""
+        out: dict = {}
+        if abs(look.ior - 1.5) > 1e-6:
+            out["KHR_materials_ior"] = {"ior": look.ior}
+        if look.specular != 1.0 or look.specular_color != (1.0, 1.0, 1.0):
+            out["KHR_materials_specular"] = {"specularFactor": look.specular,
+                                             "specularColorFactor": list(look.specular_color)}
+        if look.transmission > 0.0:
+            out["KHR_materials_transmission"] = {"transmissionFactor": look.transmission}
+            volume: dict = {"thicknessFactor": thickness}
+            if look.fade_distance > 0.0:  # world space, so in metres; the thickness is in the mesh's own units
+                volume.update(attenuationDistance=look.fade_distance * self.metres, attenuationColor=list(look.fade_color))
+            if thickness > 0.0:
+                out["KHR_materials_volume"] = volume
+        if look.coat > 0.0:
+            out["KHR_materials_clearcoat"] = {"clearcoatFactor": look.coat, "clearcoatRoughnessFactor": look.coat_rough}
+        if max(look.sheen_color) > 0.0:
+            out["KHR_materials_sheen"] = {"sheenColorFactor": list(look.sheen_color),
+                                          "sheenRoughnessFactor": look.sheen_rough}
+        if look.film > 0.0:
+            out["KHR_materials_iridescence"] = {"iridescenceFactor": look.film, "iridescenceIor": look.film_ior,
+                                                "iridescenceThicknessMaximum": look.film_thickness}
+        if look.diffuse_rough > 0.0:
+            out["KHR_materials_diffuse_roughness"] = {"diffuseRoughnessFactor": look.diffuse_rough}
+        return out
 
     def encode(self) -> bytes:
         doc = dict(self.doc)
@@ -222,7 +261,8 @@ def _material_sets_above(prim, inv) -> list:
     return [v for v in sets if under(prim, {v.prim_path})]
 
 
-def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool = False) -> list[dict]:
+def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool = False,
+                      depth=lambda: 0.0) -> list[dict]:
     """One mapping per option of every material variant set above this mesh or face subset.
 
     Selections are evaluated strictly inside stage.GetSessionLayer() so the caller's root layer
@@ -252,7 +292,7 @@ def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool =
                 for option in fact.options:  # read every look before writing any of them
                     vset.SetVariantSelection(option)
                     bound = bound_material(prim)
-                    look = read_surface(bound, tc)
+                    look = read_look(bound, tc)
                     ledger.material(bound, losses(look, FORMAT))
                     looks.append((option, bound, look))
             finally:
@@ -273,7 +313,7 @@ def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool =
                     continue
                 mapped_variants.add(v_idx)
                 index = glb.material(bound, prim.GetName(), look, tag=f"{fact.set_name}={option}",
-                                     double_sided=double_sided)
+                                     double_sided=double_sided, thickness=depth() if look.transmission else 0.0)
                 mappings.append({"material": index, "variants": [v_idx]})
     return mappings
 
@@ -764,6 +804,7 @@ class GltfWriter:
         self.ledger = Ledger()
         self._shared: dict[tuple, int] = {}  # one glTF mesh per instanced USD mesh and look
         glb = _Glb()
+        glb.metres = stage_metres(stage)
         glb.doc["scenes"][0]["extras"] = _settings_extras(settings)
 
         protos = prototype_paths(stage)
@@ -855,13 +896,14 @@ class GltfWriter:
                 reverse = not reverse
         tick(0)
         whole = triangulate_corners(counts, indices, reverse=reverse, points=local)
+        depth = functools.cache(lambda: mean_depth(local, whole[0]))  # of the whole shape, whichever faces are glass
         primitives = []
         for binder, bound, faces in material_parts(prim):
             tick(0)
             tri_points, tri_corners, tri_faces = select_faces(*whole, faces)
             if not tri_points:
                 continue
-            look = read_surface(bound, tc)
+            look = read_look(bound, tc)
             if bound is None:
                 look.base = display_color(prim)[0] or look.base
             self.ledger.material(bound, losses(look, FORMAT))
@@ -883,9 +925,11 @@ class GltfWriter:
                 "attributes": attributes,
                 "indices": glb.accessor(indices_out, "uint", "SCALAR", target=34963),
                 "mode": 4,
-                "material": glb.material(bound, prim.GetName(), look, double_sided=double_sided),
+                "material": glb.material(bound, prim.GetName(), look, double_sided=double_sided,
+                                         thickness=depth() if look.transmission else 0.0),
             }
-            mappings = _variant_mappings(glb, binder, self.inv, self.ledger, double_sided=double_sided)
+            mappings = _variant_mappings(glb, binder, self.inv, self.ledger, double_sided=double_sided,
+                                          depth=depth)
             if mappings:
                 primitive["extensions"] = {"KHR_materials_variants": {"mappings": mappings}}
             primitives.append(primitive)
