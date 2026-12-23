@@ -41,9 +41,13 @@ The bridge reads `.hdr` only. An `.exr` dome is task T09 in `plan/tasks.json`, a
 
 The texture path is resolved relative to the root layer. If a real export authors the dome in a sublayer, resolve against that layer's URL instead.
 
+## The same lights in a glTF export
+
+The `.glb` stores punctual lights already converted by the table above, with the stage's units applied, so any glTF viewer reads the same candela. A `RectLight`, `DiskLight` and the first dome have no slot in glTF, so the writer stores their radiance and size in `extras.web.light` on the node, and `viewer/page/solaris-three.js` rebuilds them: a rect as three's `RectAreaLight`, a disk as a square of equal area, the dome as the environment. Other glTF viewers show the file without them. Rect lights cast no shadow in three.js, and the report says so.
+
 ## Shadows
 
-Every mesh casts and receives shadows. Only a light whose prim path ends in `/key` casts them, with a 1024 map, bias -0.0005 and radius 4. That is a placeholder rule; choosing shadow casters properly is task T08.
+In the Hydra viewer, every mesh casts and receives shadows. Only a light whose prim path ends in `/key` casts them, with a 1024 map, bias -0.0005 and radius 4. That is a placeholder rule; choosing shadow casters properly is task T08.
 
 ## Tone mapping
 

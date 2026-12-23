@@ -9,7 +9,7 @@ from __future__ import annotations
 from pxr import Usd, UsdGeom, UsdShade
 
 from ..inventory import Inventory
-from ..lights import PUNCTUAL, lost_shaping
+from ..lights import AREA, PUNCTUAL, lost_shaping
 from ..meshes import attr_value, display_color, drawn, material_parts
 from ..report import LossItem, LossReport
 from ..surfaces import losses, read_surface
@@ -92,7 +92,7 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
         items.append(_item("changes", "display_color", colours, "one flat colour; it varies over the surface",
                            "bake it to a texture"))
     if no_uv:
-        items.append(_item("changes", "no_uv", no_uv, "its texture cannot be placed: the mesh has no UVs",
+        items.append(_item("changes", "no_uv", no_uv, "its texture cannot be placed without UVs",
                            "add UVs in Houdini"))
     lost = material_losses(stage, inv, fmt, tc)
     if lost:
@@ -100,8 +100,9 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
     shaped = {}
     for light in inv.lights:
         prim = stage.GetPrimAtPath(light.path)
-        if prim and light.type in PUNCTUAL:
-            names = lost_shaping(prim, fmt == "gltf", tc)
+        carried = PUNCTUAL if fmt == "x3d" else (*PUNCTUAL, *AREA)
+        if prim and light.type in carried:
+            names = lost_shaping(prim, fmt == "gltf" and light.type in PUNCTUAL, tc)
             if names:
                 shaped[light.path] = names
     if shaped:
@@ -144,7 +145,7 @@ def settle(report: LossReport, ledger: Ledger, stage: Usd.Stage, inv: Inventory,
     if extra:
         items.append(_material_item(extra, fmt))
     if ledger.sheared:
-        items.append(_item("changes", "shear", ledger.sheared, "the nearest move, turn and scale; the shear is lost",
+        items.append(_item("changes", "shear", ledger.sheared, "the nearest move, turn and scale, without the shear",
                            "bake the shear into the points"))
     if not items:
         return report

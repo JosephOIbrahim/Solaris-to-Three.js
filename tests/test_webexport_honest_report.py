@@ -292,6 +292,21 @@ class Geometry(Base):
                 self.assertAlmostEqual(sum(map(abs, signed)), area)
                 self.assertEqual(len({s > 0 for s in signed if s}), 1, "every triangle must face the same way")
 
+    def test_faces_follow_the_authored_normals(self):
+        """A mesh wound against its normals used to show its far wall from the inside."""
+        mesh = self.quads("/w/mesh")  # winds towards +Z
+        for z in (1.0, -1.0):
+            mesh.CreateNormalsAttr([(0, 0, z)] * 4)
+            mesh.SetNormalsInterpolation("vertex")
+            doc = self.export()
+            primitive = doc["meshes"][0]["primitives"][0]
+            points = self.floats(doc, primitive["attributes"]["POSITION"])
+            uvs = self.floats(doc, primitive["attributes"]["TEXCOORD_0"])
+            view = doc["bufferViews"][doc["accessors"][primitive["indices"]]["bufferView"]]
+            a, b, c = (points[i] for i in struct.unpack_from("<3I", self.blob, view["byteOffset"]))
+            self.assertEqual((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), z)
+            self.assertTrue(all(uv == (p[0], 1.0 - p[1]) for p, uv in zip(points, uvs)), "UVs stay on their points")
+
     def test_prototype_root_transform(self):
         instancer = UsdGeom.PointInstancer.Define(self.stage, "/w/pi")
         mesh = self.quads("/w/pi/protos/a")

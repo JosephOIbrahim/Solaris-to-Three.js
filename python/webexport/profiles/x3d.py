@@ -85,13 +85,13 @@ class X3dProfile:
                                "export one file per look if size matters"))
         if len(mat) > 1:
             items.append(_item("changes", "second_look_set", mat[1:],
-                               "its selected option only; one variant set becomes the Switch"))
+                               "its selected option; one set becomes the Switch"))
         owners = {v.prim_path for v in self.inv.variant_sets if v.kind == "material"}
         still = [i.path for i in self.inv.instancers
                  if any(i.path == o or i.path.startswith(o.rstrip("/") + "/") for o in owners)]
         if still:
             items.append(_item("changes", "instancer_looks", still,
-                               "the selected look only; instances stay outside the Switch"))
+                               "the selected look; instances stay out of the Switch"))
         if self.inv.volumes:
             items.append(_item("changes", "volume", self.inv.volumes, "dropped; X3D has no volume prim"))
         if self.stage is not None:
@@ -123,7 +123,7 @@ class X3dProfile:
         kept = [l.path for l in self.inv.lights if l.type in PUNCTUAL]
         if kept:
             items.append(_item("note", "punctual_light", kept,
-                               "a PointLight or DirectionalLight; the USD intensity is copied, not converted"))
+                               "PointLight or DirectionalLight; intensity not converted"))
         dropped = [f"{l.type} {l.path}" for l in self.inv.lights if l.type not in PUNCTUAL]
         if dropped:
             items.append(_item("changes", "light_dropped", dropped,
@@ -145,7 +145,7 @@ class X3dProfile:
         materialx = [m.path for m in self.inv.materials if m.kind == "materialx"]
         if materialx:
             items.append(_item("changes", "materialx", materialx,
-                               "its UsdPreviewSurface, else plain values and the colour map; no node graph",
+                               "its UsdPreviewSurface, else plain values, colour image",
                                "bind a UsdPreviewSurface for X3D, or accept the approximation"))
         other = [m.path for m in self.inv.materials if m.kind == "other"]
         if other:

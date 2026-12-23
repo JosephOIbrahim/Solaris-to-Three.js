@@ -2,6 +2,7 @@
 //   npm start   (in another terminal)   then   npm run test:browser
 import { createRequire } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
+import { DOME_ROTATE_Y, sunDirection } from "./sun.mjs";
 import { fileURLToPath } from "node:url"; // .pathname breaks on Windows (/C:/...)
 const { chromium } = createRequire(import.meta.url)("playwright"); // a local or global Playwright with Chromium installed
 
@@ -30,24 +31,8 @@ const shot = (page, name) => page.screenshot({ path: `${OUT}${name}.png`, timeou
 const page = await open({ width: 1280, height: 720 });
 await shot(page, "01-hydra-ember");
 
-// Dome orientation: find the sun of fixtures/stage/env/sky.hdr where USD says it is.
-// The sky's writer (tools/make_stage.py) puts the sun at texel u = atan2(z, x) / 2pi, row = acos(y) / pi
-// of SUN below. USD reads a latlong image with the OpenEXR convention (UsdLux DomeLight docs): latitude
-// +pi/2 on the top row, longitude +pi at the left edge falling to -pi at the right, longitude 0 = +Z,
-// longitude pi/2 = +X. Then the dome's rotateY places it in the world.
-const DOME_ROTATE_Y = 75; // must match dome.AddRotateYOp().Set(...) in tools/make_stage.py
-const sun = (() => {
-  const [x, y, z] = [-0.55, 0.62, 0.56], n = Math.hypot(x, y, z);
-  const u = ((Math.atan2(z / n, x / n) + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI);
-  const lat = Math.PI / 2 - Math.acos(y / n), lon = Math.PI - 2 * Math.PI * u;
-  const local = [Math.cos(lat) * Math.sin(lon), Math.sin(lat), Math.cos(lat) * Math.cos(lon)];
-  const a = (DOME_ROTATE_Y * Math.PI) / 180, [lx, ly, lz] = local;
-  const world = [lx * Math.cos(a) + lz * Math.sin(a), ly, -lx * Math.sin(a) + lz * Math.cos(a)];
-  // Where the viewer drew the sun before this fix: three's own equirect frame, dome xform ignored.
-  const alpha = 2 * Math.PI * (u - 0.5);
-  const old = [Math.cos(lat) * Math.cos(alpha), Math.sin(lat), Math.cos(lat) * Math.sin(alpha)];
-  return { world, unrotated: local, old };
-})();
+// Dome orientation: find the sun of fixtures/stage/env/sky.hdr where USD says it is (sun.mjs).
+const sun = sunDirection();
 const sunProbe = await page.evaluate((s) => ({
   world: window.__app.probeEnv(s.world), unrotated: window.__app.probeEnv(s.unrotated), old: window.__app.probeEnv(s.old),
 }), sun);
@@ -104,7 +89,7 @@ gltfPage.on("pageerror", (e) => logs.push(`[pageerror] ${e.message}`.slice(0, 40
 await gltfPage.goto(`${ORIGIN}/players/gltf.html?three=${THREE}&model=/fixtures/stage-flat/hero.glb`);
 await gltfPage.waitForFunction(() => window.__gltf?.ready || window.__gltf?.errors?.length, null, { timeout: 120000 });
 await gltfPage.waitForTimeout(800);
-const gltf = await gltfPage.evaluate(() => ({ ...window.__gltf }));
+const gltf = await gltfPage.evaluate(() => ({ ...window.__gltf, setLook: undefined }));
 await shot(gltfPage, "08-gltf-player");
 // B4 resize: narrowing to portrait must widen vertical FOV to preserve horizontal framing.
 await gltfPage.setViewportSize({ width: 390, height: 844 });
@@ -173,6 +158,8 @@ const checks = [
     `${gltf.triangles} triangles, ${gltf.errors.length} errors)`,
     gltf.ready === true && gltf.errors.length === 0 && gltf.meshes === 7 && gltf.instanced === 36
     && gltf.extensions.includes("EXT_mesh_gpu_instancing")],
+  [`glTF player has the rect light, the dome and the looks (${gltf.rectLights} rect, dome ${gltf.dome}, ${gltf.looks})`,
+    gltf.rectLights === 1 && gltf.dome === true && gltf.looks.length === 3],
   // B4: the exported camera must be used and adapt vertical FOV on portrait resize.
   [`glTF player uses the exported camera (${gltf.cameraUsed}, fov ${gltf.cameraFov} -> portrait ${gltfPortraitFov}, at ${gltf.cameraPosition})`,
     gltf.cameraUsed === true && gltf.cameraFov > 0 && gltfPortraitFov > gltf.cameraFov

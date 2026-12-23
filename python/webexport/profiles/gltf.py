@@ -7,7 +7,7 @@ cannot reproduce the stage.
     blocks    a texture glTF can never carry (.rat, .tx, UDIM, .exr, .hdr, .tga), a missing image,
               a composition error
     changes   subdivision shipped as its cage, geometry variants reduced to the selected option,
-              material variants not encoded yet, lights glTF has no punctual equivalent for,
+              rect and disk lights shown by the exported page only,
               volumes dropped, MaterialX falling back to UsdPreviewSurface values, an animated
               attribute the writers do not bake
     note      what survives in another form: instancing, flattened references and payloads,
@@ -20,14 +20,12 @@ translation, and the writer's structural validation catches its own mistakes.
 from __future__ import annotations
 
 from ..inventory import Inventory, animated_attributes, xform_animated
+from ..lights import AREA, DOMES, PUNCTUAL, read_light, sky_image
 from ..meshes import stage_time_code
 from ..report import LossItem
 from .shared import stage_items
 
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
-PUNCTUAL = {"SphereLight": "a point light", "DistantLight": "a directional light",
-            "CylinderLight": "a point light"}
-NO_EQUIVALENT = {"RectLight", "DiskLight", "DomeLight", "DomeLight_1", "GeometryLight", "MeshLight"}
 
 
 def _item(severity, feature, paths, becomes, fix=None) -> LossItem:
@@ -105,16 +103,53 @@ class GltfProfile:
         return items
 
     def _lights(self) -> list[LossItem]:
+        """Punctual lights are glTF's own. Area lights and the dome travel as extras, and only the
+        page written beside the .glb (viewer/page) reads those."""
         items = []
-        kept = [l.path for l in self.inv.lights if l.type in PUNCTUAL]
+        by_type = {}
+        for light in self.inv.lights:
+            by_type.setdefault(light.type, []).append(light.path)
+        kept = [p for t in PUNCTUAL for p in by_type.pop(t, ())]
         if kept:
             items.append(_item("note", "punctual_light", kept,
-                               "a KHR_lights_punctual light: same brightness, no size or soft shadow"))
-        dropped = [f"{l.type} {l.path}" for l in self.inv.lights if l.type not in PUNCTUAL]
+                               "a KHR_lights_punctual light, same brightness, no size"))
+        area = [f"{t} {p}" for t in AREA for p in by_type.pop(t, ())]
+        if area:
+            items.append(_item("changes", "area_light", area,
+                               "in the exported page only, and it casts no shadow"))
+        domes = [p for t in DOMES for p in by_type.pop(t, ())]
+        items += self._domes(domes)
+        dropped = [f"{t} {p}" for t, paths in by_type.items() for p in paths]
         if dropped:
-            items.append(_item("changes", "light_dropped", dropped,
-                               "dropped; glTF has no area or environment light",
+            items.append(_item("changes", "light_dropped", dropped, "dropped; glTF and three.js have no such light",
                                "bake its effect into the stage, or accept an unlit export"))
+        return items
+
+    def _domes(self, domes: list[str]) -> list[LossItem]:
+        items, unusable, tinted = [], {}, []
+        for path in domes if self.stage is not None else ():
+            prim = self.stage.GetPrimAtPath(path)
+            image, fix = sky_image(prim)
+            if fix:
+                unusable[path] = fix
+            elif image and image.suffix.lower() not in (".hdr", ".exr") and set(read_light(prim).color) != {1.0}:
+                tinted.append(path)
+        good = [p for p in domes if p not in unusable]
+        if good:
+            items.append(_item("note", "dome_light", good[:1],
+                               "the sky, in the exported page only"))
+        if good[1:]:
+            items.append(_item("changes", "second_dome", good[1:], "dropped; a three.js scene has one sky",
+                               "combine the domes into one image"))
+        if unusable:
+            items.append(_item("changes", "sky_image", list(unusable), "dropped; a browser cannot read its image",
+                               next(iter(unusable.values()))))
+        if tinted:
+            items.append(_item("changes", "sky_tint", tinted, "the image without the light's colour",
+                               "use a .hdr or .exr, or bake the colour in"))
+        moving = [p for p in xform_animated(self.stage) if p in good[:1]] if self.stage is not None else []
+        if moving:
+            items.append(_item("changes", "moving_dome", moving, "held at its first frame"))
         return items
 
     def _composition(self) -> list[LossItem]:
@@ -133,7 +168,7 @@ class GltfProfile:
         materialx = [m.path for m in self.inv.materials if m.kind == "materialx"]
         if materialx:
             items.append(_item("changes", "materialx", materialx,
-                               "its UsdPreviewSurface, else plain values and image maps; no node graph",
+                               "its UsdPreviewSurface, else plain values and images",
                                "bind a UsdPreviewSurface for glTF, or accept the approximation"))
         other = [m.path for m in self.inv.materials if m.kind == "other"]
         if other:

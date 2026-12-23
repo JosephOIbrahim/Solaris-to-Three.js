@@ -15,3 +15,6 @@
 
 # .usda is text USD: diff it like code.
 *.usda   text eol=lf diff
+
+# three.js as published: byte for byte, checked by tests/test_webexport_page.py.
+viewer/page/three/**   -text linguist-vendored

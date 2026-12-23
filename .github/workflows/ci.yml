@@ -78,6 +78,15 @@ jobs:
       - name: Smoke test
         run: npm run test:browser
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Exported page test
+        run: |
+          python -m pip install "usd-core==26.5"
+          npm run test:page
+
       - name: Upload screenshots and report
         if: always()
         uses: actions/upload-artifact@v4

@@ -193,7 +193,7 @@ class GltfExportTest(unittest.TestCase):
         self.assertEqual(report.verdict, "GO, WITH NOTES")
         self.assertIn("subdivision", features)       # catmullClark ships as its cage
         self.assertEqual(features["subdivision"].severity, "changes")
-        self.assertIn("light_dropped", features)     # the RectLight has no punctual equivalent
+        self.assertIn("area_light", features)        # the page draws the RectLight; other glTF viewers do not
         self.assertIn("material_variant", features)  # encoded, and reported as a note not a loss
         self.assertEqual(features["material_variant"].severity, "note")
         self.assertIn("instancing", features)

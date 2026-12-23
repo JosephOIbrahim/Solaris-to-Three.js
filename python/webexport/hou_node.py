@@ -190,7 +190,11 @@ def badge(node):
 
 
 def _preview_url_for(node, root: str) -> str:
-    """Deep-link to the exported USD entry under <repo>/stages/, else the viewer root."""
+    """Deep-link to the export under <repo>/stages/, else the viewer root.
+
+    The USD folder opens in the viewer. With USD Folder off and glTF on, the page the glTF export
+    wrote opens instead; it is plain three.js and needs no npm install.
+    """
     base = f"http://127.0.0.1:{PORT}/"
     out_dir = _out_dir(node)
     if not out_dir or not os.path.isdir(out_dir):
@@ -200,6 +204,10 @@ def _preview_url_for(node, root: str) -> str:
         (p for p in Path(out_dir).iterdir() if p.is_file() and p.suffix.lower() in order),
         key=lambda p: (order.index(p.suffix.lower()), p.name),
     )
+    pages = sorted(p for p in Path(out_dir).glob("*.html") if p.with_suffix(".glb").is_file())
+    formats = formats_for(node)
+    if pages and "gltf" in formats and ("usd_folder" not in formats or not entries):
+        entries = pages
     if not entries:
         return base
     try:
@@ -211,7 +219,7 @@ def _preview_url_for(node, root: str) -> str:
         pass
     try:
         rel = entries[0].resolve().relative_to((Path(root) / "stages").resolve())
-        return f"{base}?stage=/stages/{rel.as_posix()}"
+        return f"{base}stages/{rel.as_posix()}" if rel.suffix == ".html" else f"{base}?stage=/stages/{rel.as_posix()}"
     except ValueError:
         return base
 

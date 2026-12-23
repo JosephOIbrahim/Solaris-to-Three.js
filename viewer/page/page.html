@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{{title}}</title>
+  <style>
+    :root { color-scheme: dark; --ink: #e8e6e1; --dim: #a5a19a; --line: #34322e; --accent: #e0a458; }
+    html, body { margin: 0; height: 100%; background: #0d0d0c; color: var(--ink); overflow: hidden;
+      font: 14px/1.45 system-ui, sans-serif; }
+    canvas { display: block; touch-action: none; }
+    #hud { position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
+      right: 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; pointer-events: none; }
+    #hud > * { pointer-events: auto; }
+    h1 { font-size: 14px; font-weight: 600; margin: 0; text-shadow: 0 1px 3px #000; }
+    fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+    legend { position: absolute; clip-path: inset(50%); }
+    button { font: inherit; color: var(--ink); background: rgba(13, 13, 12, .78); border: 1px solid var(--line);
+      border-radius: 8px; padding: 8px 14px; min-height: 40px; cursor: pointer; }
+    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #status { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center;
+      color: var(--dim); white-space: pre-line; pointer-events: none; }
+    #status:empty { display: none; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./solaris-three/three/three.module.js", "three/addons/": "./solaris-three/three/addons/" } }
+  </script>
+</head>
+<body>
+  <div id="hud" hidden><h1>{{title}}</h1></div>
+  <div id="status" role="status">Loading…</div>
+  <script>
+    if (location.protocol === "file:") document.getElementById("status").textContent =
+      "This page needs a web server.\nUpload the folder to any static host, or run  python -m http.server  in it.";
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { loadSolaris, matchCamera, orbitTarget } from "./solaris-three/solaris-three.js";
+
+    const status = document.getElementById("status"), hud = document.getElementById("hud");
+    const report = window.__page = { ready: false, error: null };
+    try {
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      renderer.toneMapping = THREE.AgXToneMapping;
+      document.body.prepend(renderer.domElement);
+
+      const stage = await loadSolaris({{model}}, { renderer });
+      const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 500);
+      const controls = new OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      let framed = true; // until someone orbits, keep the stage's own framing at every window shape
+      controls.addEventListener("start", () => { framed = false; });
+      const fit = () => {
+        renderer.setSize(innerWidth, innerHeight);
+        if (framed) {
+          matchCamera(camera, stage, innerWidth / innerHeight);
+          controls.target.copy(orbitTarget(camera, stage));
+        } else {
+          camera.aspect = innerWidth / innerHeight;
+          camera.updateProjectionMatrix();
+        }
+      };
+      addEventListener("resize", fit);
+      fit();
+
+      const groups = new Map(); // "set:option" with several sets, a plain option with one
+      for (const look of stage.looks) {
+        const [set, option] = look.includes(":") ? look.split(/:(.*)/) : ["Look", look];
+        if (!groups.has(set)) {
+          const field = document.createElement("fieldset"), legend = document.createElement("legend");
+          legend.textContent = set;
+          field.append(legend);
+          hud.append(field);
+          groups.set(set, field);
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = option;
+        button.setAttribute("aria-pressed", String(stage.selected.includes(look)));
+        button.addEventListener("click", async () => {
+          await stage.setLook(look);
+          for (const b of groups.get(set).querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === button));
+        });
+        groups.get(set).append(button);
+      }
+      hud.hidden = stage.web.showHud === false;
+
+      const timer = new THREE.Timer();
+      renderer.setAnimationLoop(() => {
+        timer.update();
+        stage.update(Math.min(0.1, timer.getDelta()));
+        controls.update();
+        renderer.render(stage.scene, camera);
+        report.ready = true;
+      });
+      status.textContent = "";
+      Object.assign(report, { looks: stage.looks, selected: stage.selected, lights: stage.lights, stage, camera, renderer });
+    } catch (error) {
+      report.error = String(error?.message || error);
+      status.textContent = `Could not show this scene.\n${report.error}`;
+      throw error;
+    }
+  </script>
+</body>
+</html>

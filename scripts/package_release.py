@@ -56,6 +56,10 @@ REQUIRED_ARCHIVE_MEMBERS = (
     "server/serve.mjs",
     "viewer/index.html",
     "viewer/main.js",
+    "viewer/page/page.html",
+    "viewer/page/solaris-three.js",
+    "viewer/page/three/LICENSE",
+    "viewer/page/three/three.module.js",
     "viewer/players/gltf.html",
     "viewer/players/x3d.html",
 )

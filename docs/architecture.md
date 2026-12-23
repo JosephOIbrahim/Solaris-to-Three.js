@@ -75,7 +75,9 @@ flowchart TB
 
 The main viewer carries two routes on purpose. The Hydra route is the one described above. The JS route loads a flattened `.usdz` with three.js's own `USDLoader`, which is MIT-licensed and needs no WebAssembly, but it ignores `purpose`, builds only UsdPreviewSurface materials and does no composition of its own. Keeping both on one page shows exactly what the heavy runtime buys you.
 
-Two standalone players sit beside the viewer. `viewer/players/gltf.html` draws the exported `.glb` with three's `GLTFLoader`, and `viewer/players/x3d.html` draws the exported `.x3d` with X_ITE 16.7.1. Neither needs the Needle runtime, and each loads what the exporter produces.
+**The three.js page.** Every glTF export also writes a page that needs nothing from this repo at runtime: `viewer/page/` holds it, its module and its copy of three.js. The card is [three-page.md](three-page.md).
+
+Two standalone players sit beside the viewer. `viewer/players/gltf.html` draws the exported `.glb` with the same module as that page, on the repo's own three.js, and `viewer/players/x3d.html` draws the exported `.x3d` with X_ITE 16.7.1. Neither needs the Needle runtime, and each loads what the exporter produces.
 
 ## What is verified, and what is not
 

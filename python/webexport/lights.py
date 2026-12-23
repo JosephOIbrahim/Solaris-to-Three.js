@@ -8,13 +8,17 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 from pxr import Gf, Usd, UsdGeom, UsdLux
 
-from .surfaces import attr_value
+from .surfaces import attr_value, resolve_asset
 
 POINT_TYPES = ("SphereLight", "CylinderLight")
 PUNCTUAL = (*POINT_TYPES, "DistantLight")
+AREA = ("RectLight", "DiskLight")          # drawn by the exported three.js page, not by glTF
+DOMES = ("DomeLight", "DomeLight_1")
+SKY_IMAGES = (".hdr", ".exr", ".png", ".jpg", ".jpeg")
 
 
 @dataclass
@@ -75,6 +79,50 @@ def punctual_intensity(prim, light: Light, tc: Usd.TimeCode = Usd.TimeCode.Defau
         return light.strength / math.pi * unit_area
     radius = float(_read(prim, "radius", 0.5, tc)) * max(light.scale[1:])  # a cylinder runs along X
     return light.strength * 2.0 * radius * float(_read(prim, "length", 1.0, tc)) * light.scale[0]
+
+
+def casts_shadow(prim, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> bool:
+    return bool(_read(prim, "shadow:enable", True, tc))
+
+
+def area_light(prim, light: Light, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> dict:
+    """A rect or disk light as three's RectAreaLight takes it: radiance, and a size in metres."""
+    if light.kind == "DiskLight":  # a square of the same area
+        side = float(_read(prim, "radius", 0.5, tc)) * math.sqrt(math.pi)
+        width = height = side
+    else:
+        width, height = (float(_read(prim, name, 1.0, tc)) for name in ("width", "height"))
+    width, height = width * light.scale[0], height * light.scale[1]
+    radiance = light.strength
+    if light.normalize:  # USD divides by the area in stage units
+        radiance /= max(width * height / _metres(prim) ** 2, 1e-12)
+    return {"type": "rect", "color": list(light.color), "radiance": radiance, "width": width, "height": height}
+
+
+def sky_image(prim, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> tuple[Path | None, str]:
+    """(the dome's image, why it cannot be used). Both empty for a dome of one even colour."""
+    attr = prim.GetAttribute("inputs:texture:file")
+    asset = attr_value(attr, tc)
+    if not getattr(asset, "path", None):
+        return None, ""
+    path = resolve_asset(attr, asset, tc)
+    if path is None or path.suffix.lower() not in SKY_IMAGES:
+        return None, "convert the image to .hdr or .exr"
+    if not path.is_file():
+        return None, "put the image where the stage points"
+    if str(_read(prim, "texture:format", "automatic", tc)) not in ("automatic", "latlong"):
+        return None, "convert the image to a latlong"
+    return path, ""
+
+
+def sky_rotation(prim, tc: Usd.TimeCode = Usd.TimeCode.Default()) -> Gf.Matrix4d:
+    """The dome's world transform, with the pole axis of DomeLight_1 folded in."""
+    world = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(tc)
+    if prim.GetTypeName() == "DomeLight_1":
+        pole = str(attr_value(prim.GetAttribute("poleAxis"), tc) or "scene")
+        if pole == "Z" or (pole == "scene" and UsdGeom.GetStageUpAxis(prim.GetStage()) == UsdGeom.Tokens.z):
+            world = Gf.Matrix4d().SetRotate(Gf.Rotation(Gf.Vec3d(1, 0, 0), 90.0)) * world
+    return world
 
 
 def _metres(prim) -> float:

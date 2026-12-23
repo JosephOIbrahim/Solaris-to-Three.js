@@ -7,7 +7,8 @@ What it writes: meshes (quads/ngons triangulated, concave ones too, one primitiv
 default and render, authored normals and UVs, leftHanded winding correction), one mesh shared by every
 instance of a USD prototype, stage upAxis/metersPerUnit normalization, UsdPreviewSurface and MaterialX to
 pbrMetallicRoughness, colour, normal, roughness, metallic, occlusion and emissive maps as PNG or JPEG, all
-cameras, KHR_lights_punctual for sphere/distant/cylinder lights, EXT_mesh_gpu_instancing for PointInstancers
+cameras, KHR_lights_punctual for sphere/distant/cylinder lights, rect lights and the dome as node extras
+for the three.js page written beside the .glb (page.py), EXT_mesh_gpu_instancing for PointInstancers
 (multi-prototype with orientations/scales), KHR_materials_variants (session-layer safe), and baked
 node transform animations. The seven /WebSettings values travel in `extras`.
 
@@ -20,14 +21,17 @@ from __future__ import annotations
 import array
 import json
 import math
+import shutil
 import struct
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 from pxr import Gf, Usd, UsdGeom
 
 from .. import images
-from ..lights import PUNCTUAL, is_light, punctual_intensity, read_light
+from ..lights import (AREA, DOMES, PUNCTUAL, area_light, casts_shadow, is_light, punctual_intensity,
+                      read_light, sky_image, sky_rotation)
 from ..meshes import (bound_material, display_color, instance_groups, is_visible, material_parts,
                       prototype_paths, prototype_prims, prototype_xform, select_faces,
                       stage_time, stage_time_code, triangulate_corners, under)
@@ -35,6 +39,7 @@ from ..profiles.shared import Ledger, settle
 from ..report import LossReport
 from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
 from .base import ExportResult
+from .page import write_page
 
 FORMAT = "gltf"
 COMPONENT = {"float": 5126, "uint": 5125}
@@ -65,6 +70,7 @@ class _Glb:
         self._images: dict[tuple, int] = {}
         self._textures: dict[tuple, int] = {}
         self.variants: list[str] = []  # KHR_materials_variants names, in the order they are met
+        self.selected: list[str] = []  # the ones the stage was saved with
 
     def view(self, data: bytes, target: int | None = None) -> int:
         while len(self.bin) % 4:
@@ -238,6 +244,7 @@ def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool =
             spec = session_layer.GetPrimAtPath(owner.GetPath())
             prev_session = (spec.variantSelections[fact.set_name]
                             if (spec and fact.set_name in spec.variantSelections) else None)
+            selected = vset.GetVariantSelection()
             looks = []
             try:
                 for option in fact.options:  # read every look before writing any of them
@@ -257,6 +264,8 @@ def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool =
                 vname = f"{fact.set_name}:{option}" if use_namespace else option
                 if vname not in glb.variants:
                     glb.variants.append(vname)
+                if option == selected and vname not in glb.selected:
+                    glb.selected.append(vname)
                 v_idx = glb.variants.index(vname)
                 if v_idx in mapped_variants:
                     continue
@@ -268,12 +277,16 @@ def _variant_mappings(glb: _Glb, prim, inv, ledger: Ledger, double_sided: bool =
 
 
 def _trs(prim, time: float) -> dict:
-    """Translation, rotation (x, y, z, w) and scale from a prim's local-to-world at one time.
+    """Translation, rotation (x, y, z, w) and scale from a prim's local-to-world at one time."""
+    return _trs_of(UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(time)))
+
+
+def _trs_of(matrix: Gf.Matrix4d) -> dict:
+    """The same, from a matrix.
 
     USD Gf.Matrix4d uses row-vector convention (v' = v * S * R * T), so basis scale lengths live
     in the matrix ROWS, not columns. Negative determinant is absorbed into sx so R stays in SO(3).
     """
-    matrix = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(time))
     translation = matrix.ExtractTranslation()
     row0, row1, row2 = matrix.GetRow(0), matrix.GetRow(1), matrix.GetRow(2)
     r0 = Gf.Vec3d(row0[0], row0[1], row0[2])
@@ -511,6 +524,23 @@ def _read_normals(mesh: UsdGeom.Mesh, local, tri_points: list[int], tri_corners:
     return out
 
 
+def _inside_out(points, normals, tri_points, probes: int = 400) -> bool:
+    """True when the faces wind against the authored normals.
+
+    Karma shades by the normals and draws both sides, so nobody notices there. A browser skips
+    faces that wind away from it, and would show the far wall of the object from the inside.
+    """
+    against = asked = 0
+    step = 3 * max(1, len(tri_points) // (3 * probes))
+    for i in range(0, len(tri_points), step):
+        a, b, c = (points[p] for p in tri_points[i:i + 3])
+        side = Gf.Dot((b - a).GetCross(c - a), Gf.Vec3d(*normals[i]))
+        if side:
+            asked += 1
+            against += side < 0.0
+    return against * 2 > asked
+
+
 def validate_glb(path: Path) -> tuple[bool, list[str]]:
     """Structural glTF 2.0 / GLB validation: container, spec minItems, accessors, images, extensions."""
     problems: list[str] = []
@@ -741,8 +771,13 @@ class GltfWriter:
             cameras.sort(key=lambda c: 0 if str(c.GetPath()) == want_cam else 1)
         for cam in cameras:
             self._camera(glb, cam)
+        out_dir = Path(out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        entry = self.entry_file(stage, out_dir)
+        self._sky: Path | None = None
+        self._has_dome = False
         for light in lights:
-            self._light(glb, light)
+            self._light(glb, light, entry)
 
         # M7: normalize stage upAxis (Z-up -> Y-up) and metersPerUnit (!= 1.0) in one root node.
         up_axis = UsdGeom.GetStageUpAxis(stage)
@@ -764,9 +799,7 @@ class GltfWriter:
             glb.extension("KHR_materials_variants")
             glb.doc.setdefault("extensions", {}).setdefault(
                 "KHR_materials_variants", {})["variants"] = [{"name": n} for n in glb.variants]
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        entry = self.entry_file(stage, out_dir)
+            glb.doc["scenes"][0]["extras"].setdefault("web", {})["looks"] = glb.selected
         data = glb.encode()
         entry.write_bytes(data)
         try:
@@ -776,7 +809,9 @@ class GltfWriter:
         if not ok:
             raise RuntimeError("the .glb failed its own structural validation: " + "; ".join(problems))
         report = settle(self.report, self.ledger, stage, inv, FORMAT, stage_time_code(stage))
-        return ExportResult(FORMAT, entry, [entry], len(data), report, ok)
+        files = [entry, *([self._sky] if self._sky else []),
+                 *write_page(entry, getattr(settings, "title", "") or entry.stem)]
+        return ExportResult(FORMAT, entry, files, sum(f.stat().st_size for f in files), report, ok)
 
     # -- prims -----------------------------------------------------------------------
     def _build_primitives(self, glb: _Glb, prim, time: float,
@@ -811,6 +846,10 @@ class GltfWriter:
             uv_name = next((ref.uv for ref in gltf_maps(look)[0].values() if ref.uv), None)
             normals = _read_normals(mesh, local, tri_points, tri_corners, tri_faces, time,
                                     normal_xform=normal_xform)
+            if _inside_out(local, normals, tri_points):
+                for i in range(1, len(tri_points), 3):
+                    for corners in (tri_points, tri_corners, normals):
+                        corners[i], corners[i + 1] = corners[i + 1], corners[i]
             uv = _uvs(prim, tri_points, tri_corners, tri_faces, len(points), time, uv_name=uv_name)
             positions, expanded_normals, expanded_uv, indices_out = expand_vertices(local, normals, uv, tri_points)
             attributes = {"POSITION": glb.accessor(positions, "float", "VEC3", minmax=True),
@@ -992,13 +1031,35 @@ class GltfWriter:
                         **_node_fields(_trs(prim, t)))
         self._animate(glb, prim, node)
 
-    def _light(self, glb: _Glb, prim) -> None:
+    def _light(self, glb: _Glb, prim, entry_file: Path) -> None:
         kind = prim.GetTypeName()
         t = stage_time(prim)
         tc = Usd.TimeCode(t)
-        if kind not in PUNCTUAL or not is_visible(prim, tc):
+        if not is_visible(prim, tc):
             return
         light = read_light(prim, tc)
+        name = str(prim.GetPath())
+        if kind in AREA:
+            node = glb.node(name=name, **_node_fields(_trs(prim, t)),
+                            extras={"web": {"light": area_light(prim, light, tc)}})
+            self._animate(glb, prim, node)
+            return
+        if kind in DOMES:
+            image, problem = sky_image(prim, tc)
+            if problem or self._has_dome:
+                return  # reported by the profile
+            self._has_dome = True
+            sky = {"type": "dome", "color": list(light.color), "radiance": light.strength}
+            if image:
+                self._sky = entry_file.with_name(f"{entry_file.stem}_sky{image.suffix.lower()}")
+                shutil.copyfile(image, self._sky)
+                sky["uri"] = quote(self._sky.name)
+            turn = {"rotation": _trs_of(sky_rotation(prim, tc))["rotation"], "translation": [0.0] * 3,
+                    "scale": [1.0] * 3}
+            glb.node(name=name, **_node_fields(turn), extras={"web": {"light": sky}})
+            return
+        if kind not in PUNCTUAL:
+            return
         entry: dict = {"type": "directional" if kind == "DistantLight" else "point",
                        "color": list(light.color), "intensity": punctual_intensity(prim, light, tc)}
         if light.cone and kind != "DistantLight":
@@ -1007,7 +1068,8 @@ class GltfWriter:
         lights = glb.doc.setdefault("extensions", {}).setdefault("KHR_lights_punctual", {"lights": []})["lights"]
         lights.append(entry)
         glb.extension("KHR_lights_punctual")
-        node = glb.node(name=str(prim.GetPath()), **_node_fields(_trs(prim, t)),
+        extras = {} if casts_shadow(prim, tc) else {"extras": {"web": {"light": {"shadow": False}}}}
+        node = glb.node(name=name, **_node_fields(_trs(prim, t)), **extras,
                         extensions={"KHR_lights_punctual": {"light": len(lights) - 1}})
         self._animate(glb, prim, node)
 

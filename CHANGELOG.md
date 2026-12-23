@@ -10,10 +10,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - After a glTF or X3D file is written, what was drawn is compared with what was written. A gap that no check looked for still lands in the report.
 - glTF carries normal, roughness, metallic, occlusion and emissive maps. Separate roughness and metallic files are packed into the one image glTF reads, with Pillow when it is installed and with the standard library for PNG when it is not.
 - glTF carries emission above 1 (`KHR_materials_emissive_strength`), light cones as spot lights, and colour temperature. X3D carries emission and opacity values.
+- **A three.js page with every glTF export.** `<name>.html` and a `solaris-three/` folder are written beside the `.glb`: MIT code only, no request outside the folder, no install. It shows the rect and disk lights, the dome, the camera, animation and a button per look. The card is `docs/three-page.md`.
+- `viewer/page/solaris-three.js`, the module behind that page and the glTF player. `loadSolaris()` hands your own three.js app the scene, lights and looks.
+- `viewer/page/three/`, the parts of three r187 the page imports, copied from npm by `tools/vendor_three.py`.
+- `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
 
 ### Changed
 
+- **Preview** opens the three.js page when glTF is ticked and USD Folder is not.
+- `@needle-tools/usd` is an optional dependency. `npm ci --omit=optional` installs without any PolyForm Noncommercial package; the Hydra route then does not load.
+- The glTF report counts rect and disk lights and the dome as carried by the page, and says what still differs: no shadow from an area light, one dome, `.hdr`, `.exr`, `.png` or `.jpg` skies only.
 - glTF writes one mesh for all instances of a USD prototype, where it used to write one per instance.
 
 ### Fixed
@@ -24,6 +31,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - A transform on a PointInstancer prototype's own root was dropped, in glTF and X3D.
 - Concave faces were cut as fans, which covered area outside the face, in glTF and X3D.
 - Sheared transforms lost their shear in glTF. They are now baked into the points, or reported when the prim moves.
+- A mesh wound against its own normals showed the inside of its far wall in glTF. The fixture's spheres did.
 - An unbound mesh ignored its constant `displayColor`.
 
 ## [1.0.1] - 2026-11-23

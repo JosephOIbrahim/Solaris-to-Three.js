@@ -29,7 +29,7 @@ The package sets `WEBEXPORT_ROOT`, puts `python/` on `PYTHONPATH`, and adds `hou
 01. In `/stage`, press Tab and choose **Web Export** under **File IO/Export**.
 02. Wire the last stage of the network into its one input. The asset requires one input, so an unwired node shows an error.
 03. Set **Output Folder**. The default is `$HIP/web_export`.
-04. **Formats** has four live toggles: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, area and dome lights dropped, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
+04. **Formats** has four live toggles: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, lights and shader inputs the format has no slot for, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
 
 | Setting | Effect in the viewer |
 |---|---|
@@ -49,7 +49,7 @@ The seven settings travel as `/WebSettings` attributes in the export, so the vie
 |---|---|---|
 | **Check** | The report, nothing else | Reads the composed stage on input 0 and puts the loss report in **Report**. This button never writes a file. |
 | **Export** | The folder, or nothing | Runs the same report, then writes the folder only when nothing blocks. The report gains a headline with the file count and folder. |
-| **Preview** | Nothing | Starts `node server/serve.mjs` on `http://127.0.0.1:5180` when the port is free, then opens the browser. When the port is already serving, it opens that page. |
+| **Preview** | Nothing | Starts `node server/serve.mjs` on `http://127.0.0.1:5180` when the port is free, then opens the browser. With **glTF** ticked and **USD Folder** not, it opens the [three.js page](three-page.md); otherwise it opens the USD viewer. |
 
 Set `WEBEXPORT_NO_BROWSER=1` in the environment to start the server without opening a browser, and `WEBEXPORT_PORT` to use a port other than 5180 (useful when another session already holds it).
 
@@ -107,7 +107,7 @@ The script sets `WEBEXPORT_NO_BROWSER=1`, so no browser can open. Exit codes: 0 
 - **The LOP stage lives in memory.** Its root layer is anonymous, so the node flattens the layer stack, stages it to a temporary file, strips `/HoudiniLayerInfo`, and hands that file to the USD-folder writer. What it exports is what the node cooked, not the `.hip` on disk. A path relative to the anonymous root has no folder to resolve against; the report names it as missing.
 - **`../` paths, `.rat`/`.tx` and UDIM textures can still block.** The writer copies a resolvable file from outside the export folder into `external/` and reports it as a note, but a `../` path that resolves to nothing is a block, and no texture is converted or baked.
 - **Preview needs Node.** It uses `node.exe` beside Houdini when one exists, else `node` on `PATH`. Without either, the button reports the missing runtime instead of crashing.
-- **Preview opens your export when it lives under `stages/`.** The server serves `/`, `fixtures/`, `stages/` and `vendor/`. Exports under `stages/<name>/` deep-link straight to `?stage=/stages/...`; exports outside `stages/` get a note saying there is no preview link and open the viewer root.
+- **Preview opens your export when it lives under `stages/`.** The server serves `/`, `fixtures/`, `stages/` and `vendor/`. Exports under `stages/<name>/` deep-link straight to `?stage=/stages/...`; a glTF-only export opens its own page the same way; exports outside `stages/` get a note saying there is no preview link and open the viewer root.
 - **The HDA is built, not hand-edited.** Rebuild it with `hython -B scripts/build_hda.py` under Houdini 22.0.400, the oldest supported build.
 
 ## Proven

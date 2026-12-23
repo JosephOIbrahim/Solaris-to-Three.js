@@ -42,6 +42,7 @@ from .settings import WebSettings, read_settings
 from .validate import web_census
 from .writers.base import ExportResult
 from .writers.gltf import GltfWriter
+from .writers.page import page_file
 from .writers.usd_folder import UsdFolderWriter
 from .writers.usdz import UsdzWriter
 from .writers.x3d import X3dWriter
@@ -137,12 +138,16 @@ def check(stage: Usd.Stage, formats=FORMATS, jev_on: bool = True) -> list[LossRe
 
 
 def preview_url(entry_file: Path) -> str | None:
-    """The viewer URL for an export under the repo's stages/ folder, which the server serves."""
+    """The URL for an export under the repo's stages/ folder, which the server serves.
+
+    An .html file is a page of its own (the glTF export writes one); a USD entry opens in the viewer.
+    """
     try:
         rel = Path(entry_file).resolve().relative_to((REPO / "stages").resolve())
     except ValueError:
         return None
-    return f"http://127.0.0.1:{PORT}/?stage=/stages/{urllib.parse.quote(rel.as_posix(), safe='/')}"
+    path = f"/stages/{urllib.parse.quote(rel.as_posix(), safe='/')}"
+    return f"http://127.0.0.1:{PORT}{path}" if rel.suffix == ".html" else f"http://127.0.0.1:{PORT}/?stage={path}"
 
 
 def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = None,
@@ -175,8 +180,8 @@ def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = No
                 results.append(ExportResult(fmt, writer.entry_file(live, out_dir), [], 0, report, False))
                 continue
             result = writer.write(live, facts.inventory, out_dir, settings)
-            url = (preview_url(result.entry_file)
-                   if result.files and fmt == "usd_folder" else None)
+            shown = {"usd_folder": result.entry_file, "gltf": page_file(result.entry_file)}.get(fmt)
+            url = preview_url(shown) if result.files and shown else None
             if result.files and fmt == "usd_folder" and url is None:  # say why there is no preview
                 result.report = _with_items(result.report, [
                     LossItem("note", "preview_url", 1, [result.entry_file.name], PREVIEW_MISSING, PREVIEW_FIX)])
