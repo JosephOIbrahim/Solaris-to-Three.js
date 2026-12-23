@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pxr import Usd
 
-from ..inventory import Inventory, animated_attributes, scale_animated, xform_animated
+from ..inventory import Inventory, animated_attributes, one_frame_only, scale_animated, xform_animated
 from ..report import LossItem
 from .shared import stage_items
 
@@ -116,6 +116,11 @@ class X3dProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
+        frozen = one_frame_only(self.stage) if self.stage is not None else []
+        if frozen:
+            items.append(_item("changes", "one_frame", frozen,
+                               "one frame only, the one Houdini is on",
+                               "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export"))
         return items
 
     def _lights(self) -> list[LossItem]:

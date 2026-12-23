@@ -25,7 +25,7 @@ from pathlib import Path
 from pxr import Gf, Usd, UsdGeom
 
 from ..lights import PUNCTUAL, read_light
-from ..meshes import (display_color, is_visible, material_parts, prototype_paths,
+from ..meshes import (display_color, is_visible, material_parts, prototype_paths, stage_time,
                       prototype_prims, prototype_xform, select_faces, triangulate_corners, under)
 from ..profiles.shared import Ledger, settle
 from ..report import LossReport
@@ -109,7 +109,7 @@ def _uvs(prim, tri_points, tri_corners, tri_faces, point_count, uv_name=None):
 
 
 def _world_points(prim, points):
-    xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(stage_time(prim)))
     return [xform.Transform(Gf.Vec3d(p)) for p in points]
 
 
@@ -150,17 +150,16 @@ def _same(a: dict, b: dict, eps: float = 1e-6) -> bool:
     return all(abs(x - y) <= eps for key in a for x, y in zip(a[key], b[key]))
 
 
-def _animated(prim) -> bool:
-    """True when the prim's local-to-world differs across the stage's time range.
+def _animated(prim, span) -> bool:
+    """True when the prim's local-to-world differs across span, the inventory's time range.
 
     The same three-probe test as the glTF writer: start, middle and end. Sampling every frame
     would be more thorough but this decides whether to pay for a bake at all, and it is the
     contract the glTF output already keeps.
     """
-    stage = prim.GetStage()
-    start, end = stage.GetStartTimeCode(), stage.GetEndTimeCode()
-    if start is None or end is None or end <= start:
+    if span is None or span[1] <= span[0]:
         return False
+    start, end = span
     probes = [_trs(prim, start), _trs(prim, (start + end) / 2.0), _trs(prim, end)]
     return not (_same(probes[0], probes[1]) and _same(probes[1], probes[2]))
 
@@ -210,12 +209,12 @@ def _rotation_keys(samples) -> list[tuple[tuple[float, float, float], float]]:
     return keys
 
 
-def _frames(stage) -> tuple[int, int, float, list[int]]:
-    """(start, end, fps, frames) sampled across the stage's range.
+def _frames(stage, span) -> tuple[int, int, float, list[int]]:
+    """(start, end, fps, frames) sampled across span.
 
     A very long range is decimated so the file stays bounded; the last frame is always kept.
     """
-    start, end = int(stage.GetStartTimeCode()), int(stage.GetEndTimeCode())
+    start, end = (int(t) for t in span)
     fps = stage.GetTimeCodesPerSecond() or stage.GetFramesPerSecond() or 24.0
     step = max(1, round((end - start + 1) / 600))
     frames = list(range(start, end + 1, step))
@@ -337,6 +336,7 @@ class X3dWriter:
         out_dir = Path(out_dir)
         if any(item.severity == "blocks" for item in self.report.items):
             return ExportResult(FORMAT, self.entry_file(stage, out_dir), [], 0, self.report, False)
+        self.inv = inv
         self.out_dir = out_dir
         self.copied = {}
         self._used_defs = set()
@@ -401,7 +401,7 @@ class X3dWriter:
         reverse = _attr_val(mesh.GetOrientationAttr()) == UsdGeom.Tokens.leftHanded
         whole = triangulate_corners(counts, indices, reverse=reverse, points=points)
         label = _name(prim.GetName()) + label_suffix
-        if _animated(prim):
+        if _animated(prim, self.inv.time_range):
             self._moving_mesh(parent, prim, points, whole, label, label_suffix)
         else:
             self._parts(parent, prim, _world_points(prim, points), whole, label)
@@ -414,7 +414,7 @@ class X3dWriter:
         geometry stays local because the interpolators move the Transform, not the points.
         """
         name = self._def("node_" + prim.GetPath().pathString.strip("/") + label_suffix)
-        start, end, fps, frames = _frames(prim.GetStage())
+        start, end, fps, frames = _frames(prim.GetStage(), self.inv.time_range)
         samples = [_trs(prim, frame) for frame in frames]
         transform = ET.SubElement(parent, "Transform", {"DEF": name})
         at_start = samples[0]
@@ -564,9 +564,9 @@ class X3dWriter:
             if not proto_defs:
                 continue
 
-            if _animated(prim):
+            if _animated(prim, self.inv.time_range):
                 name = self._def("inst_" + prim.GetPath().pathString.strip("/"))
-                start, end, fps, frames = _frames(stage)
+                start, end, fps, frames = _frames(stage, self.inv.time_range)
                 samples = [_trs(prim, frame) for frame in frames]
                 inst_parent = ET.SubElement(scene, "Transform", {"DEF": name})
                 at_start = samples[0]
@@ -580,7 +580,7 @@ class X3dWriter:
                 self._animate(name, start, end, fps, frames, samples)
             else:
                 at_rest = _trs_from_matrix(
-                    UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default()))
+                    UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(stage_time(prim))))
                 has_t = any(abs(v) > 1e-9 for v in at_rest["translation"])
                 axis, angle = _axis_angle(at_rest["rotation"], (0.0, 1.0, 0.0))
                 has_r = abs(angle) > 1e-9
@@ -624,7 +624,7 @@ class X3dWriter:
         want = getattr(settings, "camera", None) if settings is not None else None
         prim = next((c for c in cameras if str(c.GetPath()) == want), cameras[0])
         camera = UsdGeom.Camera(prim)
-        xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+        xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(stage_time(prim)))
         trs = _trs_from_matrix(xform)
         qx, qy, qz, qw = trs["rotation"]
         if qw < 0.0:
@@ -647,7 +647,7 @@ class X3dWriter:
                 continue
             light = read_light(prim)
             common = {"color": _vec(light.color, 3), "intensity": _num(light.strength), "global": "true"}
-            xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+            xform = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(Usd.TimeCode(stage_time(prim)))
             if kind == "DistantLight":
                 direction = xform.TransformDir(Gf.Vec3d(0, 0, -1)).GetNormalized()
                 ET.SubElement(scene, "DirectionalLight", dict(common, direction=_vec(direction, 3)))
