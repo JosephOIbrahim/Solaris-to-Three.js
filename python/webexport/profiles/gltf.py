@@ -54,14 +54,14 @@ class GltfProfile:
                    if t.path in material_images and not t.is_udim and t.ext in EMBEDDABLE and not t.exists]
         if missing:
             items.append(_item("blocks", "missing_image", missing, "missing, so the file would not load",
-                               "put the image where the stage points"))
+                               "fix the path, or put the file there"))
         udim = [t.path for t in self.inv.textures if t.is_udim]
         if udim:
             items.append(_item("blocks", "udim_texture", udim, "not loaded: glTF has no UDIM",
                                "bake the tiles to one map"))
         if self.inv.composition.errors:
             items.append(_item("blocks", "composition_error", self.inv.composition.errors,
-                               "part of the stage does not load", "fix or remove the broken arc"))
+                               "part of the stage does not load", "fix or remove the broken reference, payload or sublayer"))
         good = [t.path for t in self.inv.textures
                 if t.path in material_images and not t.is_udim and t.exists and t.ext in EMBEDDABLE]
         if good:
@@ -169,7 +169,7 @@ class GltfProfile:
         if materialx:
             items.append(_item("changes", "materialx", materialx,
                                "its UsdPreviewSurface, else plain values and images",
-                               "bind a UsdPreviewSurface for glTF, or accept the approximation"))
+                               "bind a UsdPreviewSurface, or accept the approximation"))
         other = [m.path for m in self.inv.materials if m.kind == "other"]
         if other:
             items.append(_item("changes", "shader_not_read", other,

@@ -190,11 +190,9 @@ class PanelModelTests(unittest.TestCase):
         self.assertEqual(snap.cards[1].blocks, 1)
         self.assertEqual(snap.cards[1].changes, 1)
 
-        # Worst severity rows sort first: blocks (texture_format) before changes (dome_light)
-        self.assertEqual([row.feature for row in snap.matrix], ["texture_format", "dome_light"])
-        # A format with no such item has said nothing; it has not said the thing was kept.
-        self.assertEqual(snap.matrix[0].cells["usd_folder"], ("none", "not reported"))
-        self.assertEqual(snap.matrix[0].cells["gltf"][0], "blocks")
+        # Worst first, and one row for the dome although two formats report it
+        self.assertEqual([f.topic for f in snap.findings], ["image_format", "dome_light"])
+        self.assertEqual(snap.findings[0].cell("usd_folder"), (None, "not reported"))
 
         txt = panel.format_copy_text(snap)
         self.assertIn("LOSS REPORT   gltf", txt)
@@ -217,6 +215,56 @@ class PanelModelTests(unittest.TestCase):
         dirty_reports = api.check(dirty_stage, api.FORMATS, jev_on=False)
         dirty_snap = panel.build_snapshot(node_path="/stage/dirty", reports=dirty_reports)
         self.assertEqual(dirty_snap.overall_verdict, "FIX FIRST")
+
+
+class PanelWordsTests(unittest.TestCase):
+    """What the panel says, from the reports alone."""
+
+    BLOCK = ("blocks", "image_format", 1, ["a.rat"], "not embeddable", "convert to PNG")
+    CHANGE = ("changes", "area_light", 1, ["RectLight /lights/key"], "it casts no shadow")
+
+    def snap(self, *formats, results=None):
+        reports = [LossReport.from_items(f, [LossItem(*i) for i in items]) for f, *items in formats]
+        return panel.build_snapshot(node_path="/stage/x", reports=reports, results=results)
+
+    def test_headline_for_each_state(self):
+        say = panel.headline
+        self.assertEqual(say(panel.PanelSnapshot())[0], "Not checked yet.")
+        self.assertEqual(say(panel.build_snapshot(error="no input")), ("That did not work.", "no input"))
+        self.assertEqual(say(self.snap(("gltf", self.BLOCK))), ("Fix 1 thing first.", "glTF is held back."))
+        some = self.snap(("usd_folder",), ("gltf", self.BLOCK), ("x3d",))
+        self.assertEqual(say(some)[1], "glTF is held back. USD Folder and X3D can be exported.")
+        self.assertEqual(say(self.snap(("gltf", self.CHANGE)))[1], "1 thing will look different from Karma.")
+        self.assertEqual(say(self.snap(("gltf",)))[0], "Ready to export.")
+
+    def test_headline_after_an_export_names_what_was_held_back_or_failed(self):
+        def result(fmt, files, ok):
+            return types.SimpleNamespace(format=fmt, files=files, bytes=1024, validated=ok, entry_file=None, preview_url=None)
+        head, sub = panel.headline(self.snap(("usd_folder",), ("gltf", self.BLOCK),
+                                             results=[result("usd_folder", ["a"], True), result("gltf", [], False)]))
+        self.assertEqual((head, sub), ("Exported.", "1 file, 1.0 KB. glTF was held back: fix 1 thing."))
+        head, sub = panel.headline(self.snap(("gltf",), results=[result("gltf", ["a"], False)]))
+        self.assertEqual(head, "Exported, with a problem.")
+        self.assertIn("glTF did not pass", sub)
+
+    def test_export_is_off_only_when_every_format_is_blocked(self):
+        self.assertTrue(panel.can_export(panel.PanelSnapshot()))
+        self.assertTrue(panel.can_export(self.snap(("usd_folder",), ("gltf", self.BLOCK))))
+        self.assertFalse(panel.can_export(self.snap(("gltf", self.BLOCK))))
+
+    def test_names_and_prims(self):
+        self.assertEqual(panel.short_name("D:\\tex\\wood.png"), "wood.png")
+        self.assertEqual(panel.short_name("./tex/skin.<UDIM>.exr"), "skin.<UDIM>.exr")
+        self.assertEqual(panel.short_name("/hero:look"), "/hero:look")
+        for text, prim in (("/hero:look", "/hero"), ("/mtl/orb (coat)", "/mtl/orb"), ("/a/b", "/a/b"),
+                           ("/home/me/wood.png", None), ("ND_image_color3", None)):
+            self.assertEqual(panel.prim_path(text), prim, text)
+
+    def test_a_row_names_the_format_when_the_fixes_differ(self):
+        f = self.snap(("usd_folder", ("blocks", "texture_format", 1, ["a.rat"], "", "convert to .exr")),
+                      ("gltf", self.BLOCK)).findings[0]
+        self.assertEqual(panel.sentence(f), "Image format a browser can't read. "
+                                            "USD Folder: convert to .exr. glTF: convert to PNG.")
 
 
 class ShelfCallbackTests(unittest.TestCase):
@@ -339,6 +387,8 @@ class ShelfCallbackTests(unittest.TestCase):
             on_preview=mock.Mock(),
         )
         fake_panel_widget = mock.Mock()
+        on_screen = mock.patch("webexport.panel.open_panel", return_value=fake_panel_widget)
+        no_desktop = mock.patch("webexport.panel.open_panel", return_value=None)
 
         import webexport
 
@@ -355,21 +405,23 @@ class ShelfCallbackTests(unittest.TestCase):
                 self.assertTrue(created.display_flag)
                 self.assertTrue(created.selected)
 
-                # 2. Check invokes hou_node.on_check and focuses panel on the created node
+                # 2. With the panel on screen, each tool points it at the node and drives it, once
                 fake_hou._selected[:] = [created]
-                with mock.patch("webexport.panel.open_floating_panel", return_value=fake_panel_widget):
+                with on_screen:
+                    for tool, method in ((shelf.check_stage, "run_check"), (shelf.export_stage, "run_export"),
+                                         (shelf.preview_viewer, "run_preview")):
+                        self.assertIs(tool({}), created)
+                        fake_panel_widget.set_target_node.assert_called_with(created)
+                        getattr(fake_panel_widget, method).assert_called_once_with()
+                fake_hou_node.on_check.assert_not_called()
+
+                # 3. Without a desktop the same tools do the work on the node
+                with no_desktop:
                     shelf.check_stage({})
-                fake_hou_node.on_check.assert_called_once_with({"node": created})
-                fake_panel_widget.set_target_node.assert_called_once_with(created, auto_check=True)
-
-                # 3. Export invokes hou_node.on_export
-                with mock.patch("webexport.panel.open_floating_panel", return_value=fake_panel_widget):
                     shelf.export_stage({})
-                fake_hou_node.on_export.assert_called_once_with({"node": created})
-
-                # 4. Preview invokes hou_node.on_preview
-                shelf.preview_viewer({})
-                fake_hou_node.on_preview.assert_called_once_with({"node": created})
+                    shelf.preview_viewer({})
+                for call in (fake_hou_node.on_check, fake_hou_node.on_export, fake_hou_node.on_preview):
+                    call.assert_called_once_with({"node": created})
             finally:
                 sys.modules.pop("webexport_shelf", None)
 

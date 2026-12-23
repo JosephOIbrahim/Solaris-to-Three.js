@@ -24,6 +24,8 @@ import webbrowser
 
 import hou  # the one place this is allowed
 
+from . import preview
+
 PORT = int(os.environ.get("WEBEXPORT_PORT", "5180"))  # 5180 is the repo default; tests use their own
 VERDICT_CODE = {"GO": 0, "GO, WITH NOTES": 1, "FIX FIRST": 2}
 
@@ -231,6 +233,15 @@ def on_preview(kwargs):
     server = os.path.join(root, "server", "serve.mjs")
     no_browser = bool(kwargs.get("webexport_no_browser")) or os.environ.get("WEBEXPORT_NO_BROWSER") == "1"
     url = _preview_url_for(node, root)
+    if url == f"http://127.0.0.1:{PORT}/":
+        # The viewer cannot reach this export (it serves only stages/), so opening it would show some
+        # other scene. The page the glTF export wrote can be shown from any folder, without Node.js.
+        page = preview.page_url(_out_dir(node))
+        if page:
+            if not no_browser:
+                webbrowser.open(page)
+            _put(node, "report", f"Preview: {page} shows {_out_dir(node)}.")
+            return
     if not port_free(PORT):
         if not no_browser:
             webbrowser.open(url)

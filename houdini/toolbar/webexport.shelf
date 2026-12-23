@@ -12,8 +12,8 @@
     <memberTool name="webexport_preview"/>
   </toolshelf>
 
-  <tool name="webexport_add_node" label="Add Web Export" icon="webexport">
-    <helpText><![CDATA[Create a Web Export LOP (mythandlogic::web_export::1.0) in the active Solaris LOP network and wire it below the selected or display LOP.]]></helpText>
+  <tool name="webexport_add_node" label="Web Export" icon="webexport">
+    <helpText><![CDATA[Adds a Web Export node below the selected node, or below the one with the display flag.]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>
@@ -25,8 +25,8 @@
 webexport_shelf.add_web_export_node(kwargs)]]></script>
   </tool>
 
-  <tool name="webexport_open_panel" label="Report Panel" icon="PANETYPES_python">
-    <helpText><![CDATA[Open or focus the Web Export Python Panel to inspect side-by-side loss reports across USD Folder, glTF, X3D, and USDZ.]]></helpText>
+  <tool name="webexport_open_panel" label="Panel" icon="webexport_tool_panel">
+    <helpText><![CDATA[Opens the Web Export panel beside the scene graph: check, fix, export and preview in one place.]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>
@@ -38,8 +38,8 @@ webexport_shelf.add_web_export_node(kwargs)]]></script>
 webexport_shelf.open_report_panel(kwargs)]]></script>
   </tool>
 
-  <tool name="webexport_check" label="Check Stage" icon="BUTTONS_verify">
-    <helpText><![CDATA[Run a read-only Web Export loss report check on the selected Web Export LOP or active Solaris LOP node. Never writes files.]]></helpText>
+  <tool name="webexport_check" label="Check" icon="webexport_tool_check">
+    <helpText><![CDATA[Lists what the stage will lose on its way to the web. Writes nothing.]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>
@@ -51,8 +51,8 @@ webexport_shelf.open_report_panel(kwargs)]]></script>
 webexport_shelf.check_stage(kwargs)]]></script>
   </tool>
 
-  <tool name="webexport_export" label="Export Web" icon="ROP_usd">
-    <helpText><![CDATA[Export the active Web Export LOP to all ticked web formats (USD Folder, glTF, X3D, USDZ). Writes nothing if any format blocks (FIX FIRST).]]></helpText>
+  <tool name="webexport_export" label="Export" icon="webexport_tool_export">
+    <helpText><![CDATA[Writes every ticked format that nothing stops.]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>
@@ -64,8 +64,8 @@ webexport_shelf.check_stage(kwargs)]]></script>
 webexport_shelf.export_stage(kwargs)]]></script>
   </tool>
 
-  <tool name="webexport_preview" label="Preview Viewer" icon="BUTTONS_play">
-    <helpText><![CDATA[Start the local Solaris-to-Three.js static server (with COOP/COEP headers) and open the exported stage in the default browser.]]></helpText>
+  <tool name="webexport_preview" label="Preview" icon="webexport_tool_preview">
+    <helpText><![CDATA[Shows the exported page in the Web Export panel.]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>

@@ -10,35 +10,32 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
+import re
 from typing import Any, Iterable
 
-from ..findings import NOT_REPORTED
-from ..report import LossItem, LossReport, SEVERITIES, TITLES, Verdict
+from ..findings import Finding, group
+from ..report import LossItem, LossReport
 
-# House palette derived from docs/assets/logo-mark-dark.svg and docs/assets/src/lockup.html.
+# Houdini's own dark greys, so the panel reads as part of the desktop. Colour means one thing each:
+# red stops an export, amber changes the look. Nothing else is coloured.
 PALETTE: dict[str, str] = {
-    "ground": "#1C1B19",      # ink
-    "panel": "#23211E",       # elevated surface
-    "surface": "#2B2926",     # cards and inputs
-    "surface_hi": "#34312D",  # hover / selected card
-    "border": "#3E3A35",      # hairline dividers
-    "text": "#DAD6CF",        # primary parchment text
-    "muted": "#A79A90",       # secondary stone text
-    "vermilion": "#E25B3F",   # brand sun / FIX FIRST / blocks
-    "vermilion_bg": "#3A211C",
-    "ochre": "#D99B38",       # GO, WITH NOTES / changes
-    "ochre_bg": "#362B1A",
-    "moss": "#6A9B5B",        # GO / clean
-    "moss_bg": "#1F2F1D",
-    "stone": "#8D8A84",       # notes / neutral / idle
-    "stone_bg": "#2B2926",
+    "ground": "#262626",
+    "field": "#1D1D1D",
+    "line": "#3F3E3C",
+    "edge": "#6A6761",
+    "bright": "#F3F1ED",
+    "text": "#D6D3CE",
+    "muted": "#A5A29C",
+    "faint": "#7D7A75",
+    "red": "#F0644A",
+    "amber": "#E0B050",
 }
 
 FORMAT_META: dict[str, dict[str, str]] = {
-    "usd_folder": {"label": "USD Folder", "ext": ".usda", "subtitle": "Full Solaris stage + /WebSettings"},
-    "gltf": {"label": "glTF", "ext": ".glb", "subtitle": "Single binary, PBR + variants + GPU instancing"},
-    "x3d": {"label": "X3D", "ext": ".x3d", "subtitle": "X3D 4.0 XML, PhysicalMaterial + Switch"},
-    "usdz": {"label": "USDZ", "ext": ".usdz", "subtitle": "Self-contained archive for Quick Look"},
+    "usd_folder": {"label": "USD Folder", "short": "USD", "ext": ".usda", "subtitle": "Full Solaris stage + /WebSettings"},
+    "gltf": {"label": "glTF", "short": "glTF", "ext": ".glb", "subtitle": "Single binary, PBR + variants + GPU instancing"},
+    "x3d": {"label": "X3D", "short": "X3D", "ext": ".x3d", "subtitle": "X3D 4.0 XML, PhysicalMaterial + Switch"},
+    "usdz": {"label": "USDZ", "short": "USDZ", "ext": ".usdz", "subtitle": "Self-contained archive for Quick Look"},
 }
 
 VERDICT_RANK: dict[str, int] = {
@@ -47,20 +44,6 @@ VERDICT_RANK: dict[str, int] = {
     "GO, WITH NOTES": 1,
     "FIX FIRST": 2,
 }
-
-VERDICT_STYLE: dict[str, tuple[str, str]] = {
-    "GO": (PALETTE["moss"], PALETTE["moss_bg"]),
-    "GO, WITH NOTES": (PALETTE["ochre"], PALETTE["ochre_bg"]),
-    "FIX FIRST": (PALETTE["vermilion"], PALETTE["vermilion_bg"]),
-    "IDLE": (PALETTE["stone"], PALETTE["stone_bg"]),
-}
-
-SEVERITY_STYLE: dict[str, tuple[str, str, str]] = {
-    "blocks": ("x", PALETTE["vermilion"], PALETTE["vermilion_bg"]),
-    "changes": ("!", PALETTE["ochre"], PALETTE["ochre_bg"]),
-    "note": ("-", PALETTE["stone"], PALETTE["stone_bg"]),
-}
-
 
 @dataclass(frozen=True)
 class StageSummary:
@@ -106,7 +89,7 @@ class StageSummary:
 
 @dataclass
 class FormatCardModel:
-    """Presentation model for one format card in the 4-column summary strip."""
+    """What one format said and wrote: the panel's column header shows it."""
 
     format: str
     label: str
@@ -124,9 +107,6 @@ class FormatCardModel:
     entry_file: str | None = None
     preview_url: str | None = None
 
-    def counts_text(self) -> str:
-        return f"x {self.blocks}   ! {self.changes}   - {self.notes}"
-
     def export_badge(self) -> str:
         if self.validated is None:
             return "not exported yet"
@@ -134,15 +114,6 @@ class FormatCardModel:
             return "not written (blocked)"
         state = "validated" if self.validated else "check failed"
         return f"{self.exported_files} file{'s' if self.exported_files != 1 else ''} · {format_bytes(self.exported_bytes)} · {state}"
-
-
-@dataclass(frozen=True)
-class MatrixRow:
-    """One feature compared side-by-side across all inspected formats."""
-
-    feature: str
-    worst_severity: str
-    cells: dict[str, tuple[str, str]]  # fmt -> (severity_or_"none", summary_text)
 
 
 @dataclass
@@ -154,7 +125,7 @@ class PanelSnapshot:
     overall_verdict: str = "IDLE"
     stage_summary: StageSummary | None = None
     cards: list[FormatCardModel] = field(default_factory=list)
-    matrix: list[MatrixRow] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
     reports: list[LossReport] = field(default_factory=list)
     headline: str = ""
     error: str = ""
@@ -229,46 +200,6 @@ def build_format_cards(reports: Iterable[LossReport], results: Iterable[Any] | N
     return cards
 
 
-def build_comparison_matrix(reports: Iterable[LossReport]) -> list[MatrixRow]:
-    """Build a feature-by-format matrix sorted worst severity first."""
-    reports = list(reports)
-    if not reports:
-        return []
-    sev_order = {s: idx for idx, s in enumerate(SEVERITIES)}
-    per_fmt: dict[str, dict[str, LossItem]] = {}
-    features: set[str] = set()
-    for rep in reports:
-        bucket: dict[str, LossItem] = {}
-        for item in rep.items:
-            features.add(item.feature)
-            prev = bucket.get(item.feature)
-            if prev is None or sev_order[item.severity] < sev_order[prev.severity]:
-                bucket[item.feature] = item
-        per_fmt[rep.format] = bucket
-
-    rows: list[MatrixRow] = []
-    for feature in sorted(features):
-        cells: dict[str, tuple[str, str]] = {}
-        worst = "note"
-        worst_rank = 99
-        for rep in reports:
-            item = per_fmt[rep.format].get(feature)
-            if item is None:
-                cells[rep.format] = ("none", NOT_REPORTED)
-            else:
-                rank = sev_order[item.severity]
-                if rank < worst_rank:
-                    worst_rank = rank
-                    worst = item.severity
-                mark = SEVERITY_STYLE[item.severity][0]
-                detail = item.becomes or TITLES[item.severity].lower()
-                cells[rep.format] = (item.severity, f"{mark} ({item.count}) {detail}")
-        rows.append(MatrixRow(feature=feature, worst_severity=worst, cells=cells))
-
-    rows.sort(key=lambda r: (sev_order.get(r.worst_severity, 9), r.feature))
-    return rows
-
-
 def build_snapshot(
     node_path: str = "",
     is_web_export_node: bool = False,
@@ -290,7 +221,7 @@ def build_snapshot(
         overall_verdict=verdict,
         stage_summary=build_stage_summary(inv),
         cards=cards,
-        matrix=build_comparison_matrix(reports_list),
+        findings=group(reports_list),
         reports=reports_list,
         headline=headline,
         error=error,
@@ -328,139 +259,136 @@ def format_copy_json(snapshot: PanelSnapshot) -> str:
     return json.dumps(payload, indent=2)
 
 
-def build_stylesheet() -> str:
-    """Qt6 stylesheet styled to match Solaris-to-Three.js's dark ink + vermilion visual system."""
+def _count(n: int, noun: str = "thing") -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _names(formats: list[str]) -> str:
+    labels = [FORMAT_META.get(f, {}).get("label", f) for f in formats]
+    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
+
+
+def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
+    """The answer in a few words, and the one sentence that qualifies it."""
+    if snapshot.error:
+        return "That did not work.", snapshot.error
+    if not snapshot.cards:
+        return ("Not checked yet.", "Check reads the stage and writes nothing.")
+
+    held = [c.format for c in snapshot.cards if c.verdict == "FIX FIRST"]
+    clear = [c.format for c in snapshot.cards if c.verdict != "FIX FIRST"]
+    blocks = sum(f.severity == "blocks" for f in snapshot.findings)
+    changes = sum(f.severity == "changes" for f in snapshot.findings)
+    wrote = [c for c in snapshot.cards if c.exported_files]
+
+    if wrote:
+        files, size = sum(c.exported_files for c in wrote), format_bytes(sum(c.exported_bytes for c in wrote))
+        failed = [c.format for c in wrote if not c.validated]
+        sub = f"{_count(files, 'file')}, {size}."
+        if failed:
+            sub += f" {_names(failed)} did not pass the check on the written file."
+        if held:
+            sub += f" {_names(held)} {'was' if len(held) == 1 else 'were'} held back: fix {_count(blocks)}."
+        return ("Exported, with a problem." if failed else "Exported."), sub
+    if blocks:
+        if clear:
+            sub = (f"{_names(held)} {'is' if len(held) == 1 else 'are'} held back. "
+                   f"{_names(clear)} can be exported.")
+        else:
+            sub = (f"{_names(held)} is held back." if len(held) == 1 else "Every format is held back.")
+        return f"Fix {_count(blocks)} first.", sub
+    if changes:
+        sub = f"{_count(changes)} will look different from Karma"
+        return "Ready to export.", sub + (", depending on the format." if len(snapshot.cards) > 1 else ".")
+    return "Ready to export.", "The checks found nothing that changes the look."
+
+
+def can_export(snapshot: PanelSnapshot) -> bool:
+    """False only when a check has said that no format can be written."""
+    return not snapshot.cards or any(c.verdict != "FIX FIRST" for c in snapshot.cards)
+
+
+def short_name(thing: str) -> str:
+    """A file by its name, a prim by its path. The full text stays in the tooltip."""
+    if thing.startswith("/") and "." not in thing.rsplit("/", 1)[-1]:
+        return thing
+    return re.split(r"[\\/]", thing)[-1] or thing
+
+
+def prim_path(thing: str) -> str | None:
+    """The prim a finding names, to select it: "/hero:look" and "/mtl/orb (coat)" lose their tails."""
+    match = re.match(r"(/\w+(?:/\w+)*)(?=$|:| \()", thing)
+    return match[1] if match else None
+
+
+def sentence(finding: Finding) -> str:
+    """What happened and what to do. When formats ask for different fixes, each is named."""
+    def tidy(text: str) -> str:
+        text = text.strip().rstrip(".")
+        return f"{text[:1].upper()}{text[1:]}."
+
+    fixes = finding.fixes
+    if not fixes:
+        becomes = next((i.becomes for i in finding.formats.values()
+                        if i.severity == finding.severity and i.becomes), "")
+        return " ".join(tidy(t) for t in (finding.title, becomes) if t)
+    # Notes carry fixes too, but a row about a problem gives the fixes for that problem.
+    worst = {fmt for fmt, i in finding.formats.items() if i.severity == finding.severity}
+    kept = {fix: fmts for fix, fmts in fixes.items() if worst & set(fmts)} or fixes
+    if len(kept) == 1:
+        return f"{tidy(finding.title)} {tidy(next(iter(kept)))}"
+    return f"{tidy(finding.title)} " + " ".join(f"{_names(fmts)}: {fix.rstrip('.')}." for fix, fmts in kept.items())
+
+
+def build_stylesheet(scale: float = 1.0) -> str:
+    """The panel's Qt stylesheet. `scale` is Houdini's UI scale: Qt does not apply it to pixel sizes."""
     p = PALETTE
+
+    def px(n: float) -> str:
+        return f"{max(1, round(n * scale))}px"
+
     return f"""
-    QWidget#WebExportPanel {{
-        background-color: {p['ground']};
-        color: {p['text']};
-        font-family: "Segoe UI", "Inter", sans-serif;
-        font-size: 12px;
+    QWidget#WebExportPanel, QWidget#Body, QScrollArea {{ background: {p['ground']}; border: none; }}
+    QWidget#WebExportPanel QLabel {{ background: transparent; color: {p['text']}; font-size: {px(13)}; }}
+    QWidget#WebExportPanel QLabel#Head {{ color: {p['bright']}; font-size: {px(34)}; font-weight: 600; }}
+    QWidget#WebExportPanel QLabel#Sub {{ font-size: {px(14)}; }}
+    QWidget#WebExportPanel QLabel#Quiet {{ color: {p['muted']}; font-size: {px(12)}; }}
+    QFrame#Rule {{ background: {p['line']}; border: none; max-height: 1px; min-height: 1px; }}
+    QPushButton#Thing {{
+        background: transparent; border: none; padding: 0; text-align: left;
+        color: {p['bright']}; font-size: {px(14)}; font-weight: 600;
     }}
-    QFrame#HeaderBar, QFrame#ControlsBar, QFrame#FactsBar {{
-        background-color: {p['panel']};
-        border: 1px solid {p['border']};
-        border-radius: 6px;
+    QPushButton#Thing:hover, QPushButton#Thing:focus {{ text-decoration: underline; }}
+    QPushButton#Fold {{
+        background: transparent; border: none; padding: {px(8)} 0; text-align: left;
+        color: {p['text']}; font-size: {px(13)};
     }}
-    QFrame#FormatCard {{
-        background-color: {p['surface']};
-        border: 1px solid {p['border']};
-        border-radius: 6px;
+    QPushButton#Fold:hover, QPushButton#Fold:focus {{ color: {p['bright']}; text-decoration: underline; }}
+    QPushButton#Format {{
+        background: transparent; border: none; border-bottom: {px(2)} solid transparent;
+        padding: {px(3)} 0; color: {p['faint']}; font-size: {px(12)};
     }}
-    QFrame#FormatCard[selected="true"] {{
-        background-color: {p['surface_hi']};
-        border: 1px solid {p['vermilion']};
+    QPushButton#Format:checked {{ color: {p['bright']}; border-bottom-color: {p['bright']}; }}
+    QPushButton#Format:hover, QPushButton#Format:focus {{ color: {p['bright']}; }}
+    QPushButton#Action, QToolButton#Action {{
+        background: transparent; color: {p['text']}; border: 1px solid {p['edge']};
+        border-radius: {px(2)}; padding: {px(7)} {px(14)}; font-size: {px(13)};
     }}
-    QLabel#TitleLabel {{
-        font-size: 14px;
-        font-weight: 600;
-        color: {p['text']};
-        letter-spacing: 0.4px;
+    QPushButton#Action:hover, QToolButton#Action:hover {{ border-color: {p['bright']}; color: {p['bright']}; }}
+    QPushButton#Action:focus, QToolButton#Action:focus {{ border-color: {p['bright']}; }}
+    QPushButton#Action:disabled {{ color: {p['faint']}; border-color: {p['line']}; }}
+    QPushButton#Action[primary="true"] {{
+        background: {p['bright']}; color: {p['field']}; border-color: {p['bright']}; font-weight: 600;
     }}
-    QLabel#MutedLabel {{
-        color: {p['muted']};
-        font-size: 11px;
+    QScrollBar:vertical {{ background: transparent; width: {px(10)}; margin: 0; }}
+    QScrollBar::handle:vertical {{ background: {p['edge']}; border-radius: {px(3)}; margin: 0 {px(2)}; min-height: {px(30)}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+    QToolButton#Action::menu-indicator {{ image: none; }}
+    QWidget#WebExportPanel QLineEdit, QWidget#WebExportPanel QDoubleSpinBox {{
+        background: {p['field']}; color: {p['text']}; border: 1px solid {p['line']};
+        border-radius: {px(2)}; padding: {px(5)} {px(7)}; font-size: {px(13)};
     }}
-    QLabel#MonoLabel {{
-        font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
-        font-size: 11px;
-        color: {p['muted']};
-    }}
-    QPushButton {{
-        background-color: {p['surface']};
-        color: {p['text']};
-        border: 1px solid {p['border']};
-        border-radius: 4px;
-        padding: 5px 11px;
-        font-weight: 500;
-    }}
-    QPushButton:hover {{
-        background-color: {p['surface_hi']};
-        border-color: {p['muted']};
-    }}
-    QPushButton:pressed {{
-        background-color: {p['panel']};
-    }}
-    QPushButton:disabled {{
-        color: {p['stone']};
-        border-color: {p['panel']};
-    }}
-    QPushButton#PrimaryButton {{
-        background-color: {p['vermilion']};
-        color: #FFFFFF;
-        border: 1px solid {p['vermilion']};
-        font-weight: 600;
-    }}
-    QPushButton#PrimaryButton:hover {{
-        background-color: #EC6D52;
-    }}
-    QLineEdit, QDoubleSpinBox, QPlainTextEdit {{
-        background-color: {p['ground']};
-        color: {p['text']};
-        border: 1px solid {p['border']};
-        border-radius: 4px;
-        padding: 4px 6px;
-        selection-background-color: {p['vermilion']};
-    }}
-    QPlainTextEdit {{
-        font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
-        font-size: 11px;
-    }}
-    QCheckBox {{
-        color: {p['text']};
-        spacing: 6px;
-    }}
-    QCheckBox::indicator {{
-        width: 14px;
-        height: 14px;
-        border: 1px solid {p['border']};
-        border-radius: 3px;
-        background-color: {p['ground']};
-    }}
-    QCheckBox::indicator:hover {{
-        border-color: {p['muted']};
-    }}
-    QCheckBox::indicator:checked {{
-        background-color: {p['vermilion']};
-        border-color: {p['vermilion']};
-    }}
-    QTabWidget::pane {{
-        border: 1px solid {p['border']};
-        border-radius: 6px;
-        background-color: {p['panel']};
-    }}
-    QTabBar::tab {{
-        background-color: {p['ground']};
-        color: {p['muted']};
-        border: 1px solid {p['border']};
-        border-bottom: none;
-        padding: 6px 14px;
-        margin-right: 2px;
-        border-top-left-radius: 5px;
-        border-top-right-radius: 5px;
-    }}
-    QTabBar::tab:selected {{
-        background-color: {p['panel']};
-        color: {p['text']};
-        font-weight: 600;
-    }}
-    QTableWidget, QTreeWidget {{
-        background-color: {p['ground']};
-        alternate-background-color: {p['panel']};
-        color: {p['text']};
-        border: none;
-        gridline-color: {p['border']};
-        selection-background-color: {p['surface_hi']};
-    }}
-    QHeaderView::section {{
-        background-color: {p['surface']};
-        color: {p['muted']};
-        border: none;
-        border-right: 1px solid {p['border']};
-        border-bottom: 1px solid {p['border']};
-        padding: 5px 8px;
-        font-weight: 600;
-        font-size: 11px;
-    }}
+    QWidget#WebExportPanel QLineEdit:focus, QWidget#WebExportPanel QDoubleSpinBox:focus {{ border-color: {p['muted']}; }}
+    QWidget#WebExportPanel QCheckBox {{ color: {p['text']}; font-size: {px(13)}; spacing: {px(7)}; }}
     """

@@ -16,13 +16,18 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 
 `<prefs>` is `--prefs-dir` if given, else `$HOUDINI_USER_PREF_DIR`, else `Documents/houdini22.0`, the real Documents folder whether OneDrive redirects it or not. On Windows with more than one Python installed, `py -3.12 scripts/install_package.py` names the interpreter.
 
-The package sets `WEBEXPORT_ROOT`, puts `python/` on `PYTHONPATH`, and adds `houdini/` to `HOUDINI_PATH`, so `import webexport` works and Houdini 22 automatically discovers the HDA, the **Web Export** top-level main menu (`houdini/MainMenuCommon.xml`), the **Web Export** custom shelf (`houdini/toolbar/webexport.shelf`), and the **Web Export** Python Panel (`houdini/python_panels/webexport.pypanel`). The HDA is committed in the repo; you do not build it to use it.
+| `houdini/toolbar/webexport.shelf` | The **Web Export** shelf, five Solaris tools |
 
 ## Main Menu, Custom Shelf and Python Panel (Houdini 22)
 
-- **Web Export main menu (`Web Export`):** Appears directly in Houdini 22's top menu bar (before **Help**) with one-click access to **Add Web Export LOP**, **Open Report Panel**, **Check Stage**, **Export Web Formats**, **Preview in Browser**, and **Run Preflight Check...**.
-- **Web Export shelf (`Web Export`):** Enable it from any Shelf Set's `+` menu. It adds five Solaris tools: **Add Web Export** (creates and wires `mythandlogic::web_export::1.0` below the selected or display LOP), **Report Panel**, **Check Stage**, **Export Web**, and **Preview Viewer**.
-- **Web Export Python Panel (`Web Export`):** Open it from the main menu, from the shelf's **Report Panel** button, from any pane tab's `+ -> New Pane Tab Type -> Web Export`, or from the Python Panel toolbar dropdown. It renders side-by-side loss report cards and a feature comparison matrix across **USD Folder**, **glTF**, **X3D**, and **USDZ**, syncs bidirectionally with a selected Web Export LOP (or inspects any Solaris LOP read-only), and lets you double-click any USD prim path in the findings tree to select it in the Scene Graph.
+- **Main menu (`Web Export`, before Help):** **Add a Web Export Node**, **Open the Panel**, **Check**, **Export**, **Preview**, **Show the Shelf** and **Run Preflight Check...**.
+- **Shelf (`Web Export`):** choose **Show the Shelf** in the menu once and it stays in your shelf set. Five tools: **Web Export** adds the node below the selected or display LOP, **Panel** opens the panel, and **Check**, **Export** and **Preview** do what the panel's buttons do, in the panel.
+- **Python Panel (`Web Export`):** opens as a tab beside the scene graph, or from any pane's `+ -> New Pane Tab Type -> Web Export`. It follows the node you select in `/stage`.
+  - Each row is one thing in the scene, with a mark per format: a full circle stops the export, a half circle looks different, a ring is handled, a dash is not reported.
+  - Click a prim to select it in the scene graph. Click a file to copy its path.
+  - The format names above the marks turn formats on and off, and write the node's toggles.
+  - **Preview** shows the page the glTF export wrote, inside the panel, from any output folder and without Node.js. If this Houdini has no Qt web view, or `WEBEXPORT_NO_EMBED=1` is set, it opens your browser. With no glTF export it opens the USD viewer in a browser, as the node does.
+  - **More** has the full text report and the JSON, to copy.
 
 ## Add the node
 
@@ -120,11 +125,13 @@ On hython 22.0.400, 22.0.466 and 22.0.504, with `fixtures/stage/shot.usda`, Chec
 |---|---|
 | `houdini/otls/web_export.hda` | The asset, `mythandlogic::web_export::1.0` |
 | `houdini/MainMenuCommon.xml` | The Houdini 22 top-level **Web Export** menu |
-| `houdini/toolbar/webexport.shelf` | The Houdini 22 **Web Export** custom shelf (5 Solaris tools) |
+| `houdini/toolbar/webexport.shelf` | The **Web Export** shelf, five Solaris tools |
 | `houdini/scripts/python/webexport_shelf.py` | Thin Python callbacks for the main menu and custom shelf |
 | `houdini/python_panels/webexport.pypanel` | The Houdini 22 **Web Export** Python Panel interface definition |
-| `houdini/config/Icons/webexport.svg` | Custom house-mark SVG icon for the HDA, shelf, and Python Panel |
-| `python/webexport/panel/` | PySide6 side-by-side loss report panel (`widget.py`) and pure-Python view-model (`model.py`) |
+| `houdini/config/Icons/webexport*.svg` | Icons for the node, the panel and the shelf tools |
+| `python/webexport/panel/` | The panel: `widget.py` is PySide6, `model.py` holds its words and rules |
+| `python/webexport/findings.py` | Groups the per-format reports into one finding per problem |
+| `python/webexport/preview.py` | Serves one export folder on this machine for **Preview** |
 | `python/webexport/hou_node.py` | The three button callbacks and the badge |
 | `python/webexport/` | The pure `pxr` core: report, inventory, profiles and writers |
 | `scripts/build_hda.py` | The source of truth for the node; rebuilds the HDA |

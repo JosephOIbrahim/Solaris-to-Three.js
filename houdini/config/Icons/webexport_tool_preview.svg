@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="64" height="64">
+  <title>Preview the page</title>
+  <!-- 16-unit grid, 1.5-unit line, one red part: the same hand as webexport.svg -->
+  <path d="M1.75 2.75H14.25V13.25H1.75z" fill="none" stroke="#DAD6CF" stroke-width="1.5"/><path d="M6.25 5.25L11 8L6.25 10.75z" fill="#E25B3F"/>
+</svg>

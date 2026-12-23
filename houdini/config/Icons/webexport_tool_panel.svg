@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="64" height="64">
+  <title>Web Export panel</title>
+  <!-- 16-unit grid, 1.5-unit line, one red part: the same hand as webexport.svg -->
+  <path d="M1.75 2.75H14.25V13.25H1.75z" fill="none" stroke="#DAD6CF" stroke-width="1.5"/><path d="M4 5.25H8" stroke="#E25B3F" stroke-width="1.5"/><path d="M4 8H12M4 10.5H12" stroke="#DAD6CF"/>
+</svg>

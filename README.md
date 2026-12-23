@@ -315,7 +315,7 @@ The MIT licence covers this repo's code only. `@needle-tools/usd` and `@needle-t
 |:---|:---|
 | [`plan/web-export-blueprint.md`](plan/web-export-blueprint.md) | The design record behind the node. Its first milestones are built, and section 6 says what was proven and what stays open. |
 | [`plan/tasks.json`](plan/tasks.json) | The 16 roadmap tasks, from the first run on a real GPU to a live Solaris viewport. Run `npm run route` to see which ones a cloud agent can take and which need a person. |
-| Qt report panel | Planned. A panel that renders each format's loss report side by side. |
+| Qt report panel | Built. One row per thing in the scene, with a mark for each format, and the page preview inside the panel. |
 | Synapse tool | Planned. An optional tool in the Synapse repo that calls `webexport.api.export` when this package is present. |
 
 Known traps and open gaps are in [docs/gotchas.md](docs/gotchas.md), and every release is in [CHANGELOG.md](CHANGELOG.md).

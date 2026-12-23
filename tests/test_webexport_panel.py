@@ -1,0 +1,180 @@
+"""The real panel widget on a stand-in Solaris network: PySide6 and usd-core, no Houdini.
+
+    pip install PySide6 usd-core
+    python -m unittest tests.test_webexport_panel -v
+
+It proves the panel's own behaviour. How it docks, scales and embeds a page is Houdini's to answer.
+"""
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python"))
+
+try:
+    from PySide6 import QtWidgets
+    from pxr import Usd
+except ImportError:
+    QtWidgets = None
+
+CLEAN = ROOT / "fixtures" / "stage" / "shot.usda"
+DIRTY = ROOT / "fixtures" / "stage-dirty" / "dirty.usda"
+WEB_EXPORT = "mythandlogic::web_export::1.0"
+
+
+class Parm:
+    def __init__(self, value):
+        self.value, self.sets = value, 0
+
+    def eval(self):
+        return self.value
+
+    def evalAsString(self):
+        return str(self.value)
+
+    unexpandedString = evalAsString
+
+    def set(self, value):
+        self.value, self.sets = value, self.sets + 1
+
+
+class Node:
+    def __init__(self, network, path, kind, stage, source=None, **parms):
+        self._network, self._path, self._kind, self._stage, self._source = network, path, kind, stage, source
+        self.parms = {name: Parm(value) for name, value in parms.items()}
+        self.cooks = 0
+
+    def path(self): return self._path
+    def parent(self): return self._network
+    def parm(self, name): return self.parms.get(name)
+    def stage(self, output_index=0): return self._stage
+    def cook(self, force=False): self.cooks += 1
+
+    def type(self):
+        return types.SimpleNamespace(name=lambda: self._kind, category=lambda: types.SimpleNamespace(name=lambda: "Lop"))
+
+    def inputConnections(self):
+        return [types.SimpleNamespace(inputNode=lambda: self._source, outputIndex=lambda: 0)] if self._source else []
+
+
+@unittest.skipIf(QtWidgets is None, "needs PySide6 and usd-core")
+class PanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name) / "web"
+        self.network = mock.Mock()
+        self.selected = []
+        fake = types.ModuleType("hou")
+        fake.selectedNodes = lambda: self.selected
+        fake.node = lambda _path: None
+        fake.OperationFailed = RuntimeError
+        fake.text = types.SimpleNamespace(expandString=lambda s: s)
+        fake.getenv = lambda _name: str(ROOT)
+        import webexport
+        sys.modules.pop("webexport.hou_node", None)
+        for patch in (mock.patch.dict(sys.modules, {"hou": fake}), mock.patch.dict(os.environ, {"WEBEXPORT_NO_BROWSER": "1"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(lambda: (sys.modules.pop("webexport.hou_node", None), vars(webexport).pop("hou_node", None)))
+        from webexport import preview
+        from webexport.panel import widget
+        self.addCleanup(preview.stop_all)
+        self.widget = widget
+        self.panel = widget.WebExportPanel()
+        self.addCleanup(self.panel.deleteLater)
+
+    def export_node(self, fixture=CLEAN):
+        source = Node(self.network, "/stage/shot", "sublayer", Usd.Stage.Open(str(fixture)))
+        return Node(self.network, "/stage/web_export1", WEB_EXPORT, None, source, outdir=str(self.out), report="",
+                    fmt_usd=1, fmt_gltf=1, fmt_x3d=0, fmt_usdz=0, web_title="Hero", web_camera="", web_hudvs="",
+                    web_hudvs_limit=0, web_showproxy=0, web_showhud=1, web_bgblur=0.35, web_exposure=0.0,
+                    check_verdict=0, check_message="", check_enable=0)
+
+    def names(self):
+        body = self.panel.scroll.widget()
+        return [b.text() for b in body.findChildren(QtWidgets.QPushButton) if b.objectName() == "Thing"]
+
+    def test_check_reads_the_input_writes_the_node_and_lists_each_problem_once(self):
+        node = self.export_node(DIRTY)
+        self.panel.set_target_node(node, auto_check=True)
+        self.assertEqual(self.panel.head_label.text(), "Fix 6 things first.")
+        self.assertEqual(sorted(self.names()), sorted(["nowhere.usd", "wood.png", "skin.<UDIM>.exr", "rust.rat",
+                                                       "sky.exr", "/scene/geo/nouv"]))
+        self.assertFalse(self.panel.btn_export.isEnabled())
+        self.assertEqual(node.parm("check_verdict").eval(), 2)
+        self.assertIn("LOSS REPORT", node.parm("report").eval())
+        self.assertFalse(self.out.exists())
+
+    def test_a_prim_row_selects_in_the_network_and_a_file_row_copies(self):
+        self.panel.set_target_node(self.export_node(DIRTY), auto_check=True)
+        by_name = {f.things[0]: f for f in self.panel._snapshot.findings if f.severity == "blocks"}
+        self.panel._pick(by_name["/scene/geo/nouv"])
+        self.network.setSelection.assert_called_once_with(["/scene/geo/nouv"])
+        self.panel._pick(by_name["D:/textures/wood.png"])
+        self.assertEqual(QtWidgets.QApplication.clipboard().text(), "D:/textures/wood.png")
+
+    def test_loading_a_node_sets_nothing_and_an_edit_sets_only_its_own_parm(self):
+        node = self.export_node()
+        self.panel.set_target_node(node)
+        self.assertEqual(self.panel._selected_formats(), ["usd_folder", "gltf"])
+        self.assertEqual(self.panel.ws_title.text(), "Hero")
+        self.panel.format_buttons["x3d"].click()
+        self.panel.ws_exposure.setValue(1.5)
+        self.assertEqual({n: p.value for n, p in node.parms.items() if p.sets}, {"fmt_x3d": 1, "web_exposure": 1.5})
+
+    def test_another_node_never_shows_the_last_nodes_answer(self):
+        self.panel.set_target_node(self.export_node(DIRTY), auto_check=True)
+        other = Node(self.network, "/stage/shot", "sublayer", Usd.Stage.Open(str(CLEAN)))
+        self.panel.on_node_path_changed(other)
+        self.assertEqual((self.panel.head_label.text(), self.names()), ("Not checked yet.", []))
+        self.assertFalse(self.panel.add_button.isHidden())
+        self.panel.run_check()  # any LOP can be checked, with nothing written to it
+        self.assertEqual(self.panel.head_label.text(), "Ready to export.")
+
+    def test_an_empty_input_and_no_formats_say_what_to_do(self):
+        node = self.export_node()
+        node._source = None
+        self.panel.set_target_node(node, auto_check=True)
+        self.assertEqual(self.panel.sub_label.text(), "Connect something to the node's input.")
+        for button in self.panel.format_buttons.values():
+            button.setChecked(False)
+        self.panel.run_export()
+        self.assertEqual(self.panel.sub_label.text(), "Choose at least one format.")
+
+    def test_export_then_preview_from_a_folder_outside_the_repo(self):
+        self.panel.set_target_node(self.export_node())
+        self.panel.run_preview()
+        self.assertIn("Export glTF first", self.panel.status_label.text())
+        self.panel.run_export()
+        self.assertEqual(self.panel.head_label.text(), "Exported.")
+        self.assertTrue(list(self.out.glob("*.glb")))
+        with mock.patch.object(self.panel, "_show_web", return_value=True) as show:
+            self.panel.run_preview()
+        self.assertRegex(show.call_args[0][0], r"^http://127\.0\.0\.1:\d+/\w+\.html$")
+        with mock.patch.object(self.panel, "_show_web", return_value=False), \
+             mock.patch.object(self.panel, "_open_browser") as browser:  # no web view in this Qt
+            self.panel.run_preview()
+        browser.assert_called_once()
+
+    def test_a_failure_is_shown_and_reaches_the_node(self):
+        node = self.export_node()
+        self.panel.set_target_node(node)
+        with mock.patch.object(self.widget.api, "check", side_effect=ValueError("bad stage")):
+            self.panel.run_check()
+        self.assertEqual(self.panel.sub_label.text(), "Check: bad stage")
+        self.assertEqual(node.parm("check_verdict").eval(), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
