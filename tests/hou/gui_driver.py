@@ -124,6 +124,8 @@ def press_preview():
         SERVERS.append(process)
         return process
     hou_node.subprocess.Popen = remember
+    if hasattr(G["panel"], "_open_browser"):  # the panel serves its own page: keep the address the browser would get
+        G["panel"]._open_browser = lambda url: G.__setitem__("opened", url)
     begin = time.time()
     try:
         G["panel"].btn_preview.click()
@@ -135,7 +137,10 @@ def press_preview():
 
 def previewed():
     from webexport import hou_node
-    url = hou_node._preview_url_for(G["node"], str(REPO))
+    if hasattr(G["panel"], "_open_browser"):
+        url = G.get("opened", "http://127.0.0.1:0/preview-opened-nothing")
+    else:
+        url = hou_node._preview_url_for(G["node"], str(REPO))
     try:
         with urllib.request.urlopen(url, timeout=3) as reply:
             body = reply.read().decode("utf-8", "replace")
