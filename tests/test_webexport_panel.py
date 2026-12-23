@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
 try:
-    from PySide6 import QtWidgets
+    from PySide6 import QtCore, QtTest, QtWidgets
     from pxr import Usd
 except ImportError:
     QtWidgets = None
@@ -176,8 +176,87 @@ class PanelTests(unittest.TestCase):
         self.panel.set_target_node(self.export_node(), auto_check=True)
         self.assertEqual([t for t in shown if "(" not in t],
                          ["Looking through the scene", "Checking USD Folder", "Checking glTF",
-                          "Counting what is in the scene", "closed"])
+                          "closed"])
         self.assertEqual(self.panel.head_label.text(), "Ready to export.")
+        self.assertIn("mesh", self.panel.facts_label.text())
+
+    def on_paint(self, widget, label, seen):
+        """Notes what label says each time widget paints."""
+        class Watch(QtCore.QObject):
+            def eventFilter(self, _widget, event):
+                if event.type() == QtCore.QEvent.Type.Paint:
+                    seen.append(label.text())
+                return False
+        watch = Watch(widget)
+        widget.installEventFilter(watch)
+
+    def test_the_words_are_painted_before_the_first_long_call(self):
+        self.panel.set_target_node(self.export_node())
+        self.panel.show()
+        QtWidgets.QApplication.processEvents()
+        seen, real = [], self.widget.api.check
+        self.on_paint(self.panel, self.panel.head_label, seen)
+
+        def check(*args, **kwargs):
+            seen.append("work")
+            return real(*args, **kwargs)
+        with mock.patch.object(self.widget.api, "check", check):
+            self.panel.start("Check")
+        self.assertEqual(seen[seen.index("work") - 1], "Checking.")
+        self.assertEqual(self.panel.head_label.text(), "Ready to export.")
+
+    def test_a_panel_that_just_opened_paints_before_it_works(self):
+        self.panel.set_target_node(self.export_node())
+        with mock.patch.object(self.panel, "_run") as run:
+            self.panel.start("Check")
+            self.panel.start("Check")  # a second click in between
+            run.assert_not_called()
+            self.panel.show()
+            QtTest.QTest.qWait(400)
+            run.assert_called_once_with("Check")
+        from webexport import hou_node
+        self.assertFalse(hou_node.at_work())
+
+    def test_a_button_on_the_node_says_what_it_is_doing(self):
+        from webexport import hou_node
+        from webexport.panel import notice
+        node = self.export_node()
+        self.houdini_window()
+        hou = sys.modules["hou"]
+        hou.qt = mock.Mock(mainWindow=lambda: None)
+        said = []
+        with mock.patch.object(hou, "node", lambda _path: node, create=True), \
+             mock.patch.object(notice.Notice, "say", lambda _self, text, _f=0: said.append(text)):
+            hou_node.on_check({"node": node})
+            self.assertEqual(said, [])  # not before its window has painted
+            QtTest.QTest.qWait(1000)
+        self.assertIn("Checking glTF", said)
+        self.assertFalse(notice._notice.isVisible())
+        self.assertEqual(node.parm("check_message").eval().split(".")[0], "Ready to export")
+        with mock.patch.object(hou, "node", lambda _path: None, create=True), \
+             mock.patch.object(self.widget.api, "check") as check:
+            hou_node.on_check({"node": node})  # deleted before the work starts
+            QtTest.QTest.qWait(400)
+        check.assert_not_called()
+        self.assertFalse(hou_node.at_work())
+
+    def test_a_closed_panel_is_never_taken_for_the_new_one(self):
+        fake = mock.MagicMock()  # self.panel stands for the closed one, still alive
+        fake.ui.paneTabs.return_value, fake.ui.globalScaleFactor.return_value = [], 1.0
+        window = fake.ui.curDesktop.return_value.createFloatingPanel.return_value
+        window.paneTabs.return_value.__getitem__.return_value.activeInterfaceRootWidget.return_value = None
+        with mock.patch.dict(sys.modules, {"hou": fake}):
+            self.assertIsNone(self.widget.open_panel())
+
+    def test_stopping_while_gltf_is_built_writes_nothing(self):
+        node = self.export_node()
+        node.parms["fmt_usd"].value = 0
+        self.panel.set_target_node(node)
+        with mock.patch("webexport.progress.INTERVAL", -1):
+            self.houdini_window("Writing glTF (")
+            self.panel.run_export()
+        self.assertEqual(self.panel.status_label.text(), "Export stopped. Nothing was written.")
+        self.assertFalse(self.out.exists())
 
     def test_stopping_a_check_keeps_the_last_answer(self):
         node = self.export_node(DIRTY)

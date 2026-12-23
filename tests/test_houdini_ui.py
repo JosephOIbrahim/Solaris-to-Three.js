@@ -426,11 +426,12 @@ class ShelfCallbackTests(unittest.TestCase):
                 # 2. With the panel on screen, each tool points it at the node and drives it, once
                 fake_hou._selected[:] = [created]
                 with on_screen:
-                    for tool, method in ((shelf.check_stage, "run_check"), (shelf.export_stage, "run_export"),
-                                         (shelf.preview_viewer, "run_preview")):
+                    for tool, method, said in ((shelf.check_stage, "start", ("Check",)), (shelf.export_stage, "start", ("Export",)),
+                                         (shelf.preview_viewer, "run_preview", ())):
+                        getattr(fake_panel_widget, method).reset_mock()
                         self.assertIs(tool({}), created)
                         fake_panel_widget.set_target_node.assert_called_with(created)
-                        getattr(fake_panel_widget, method).assert_called_once_with()
+                        getattr(fake_panel_widget, method).assert_called_once_with(*said)
                 fake_hou_node.on_check.assert_not_called()
 
                 # 3. Without a desktop the same tools do the work on the node

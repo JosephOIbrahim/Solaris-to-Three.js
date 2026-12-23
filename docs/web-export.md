@@ -28,7 +28,7 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
   - The format names above the marks turn formats on and off, and write the node's toggles.
   - **Preview** opens the page the glTF export wrote, from any output folder and without Node.js. It opens in your browser: a web view inside the panel hung Houdini 22.0.508 when it was tried. With no glTF export it opens the USD viewer in a browser, as the node does.
   - **More** has the full text report and the JSON, to copy.
-- **A heavy shot:** Houdini shows its progress window while Check or Export runs, from the panel or the node. **Esc stops it.** A stopped Check keeps the last answer. A stopped Export finishes the format it is writing, then says which formats were written. The first step, reading the stage, is one long call into USD, so Esc waits for it.
+- **A heavy shot:** the panel says which step Check or Export is on. The buttons on the node say it in a small window. **Esc stops it.** A stopped Check keeps the last answer. A stopped Export says which formats were written: glTF and X3D stop at once, and USD Folder and USDZ finish first. The first step, reading the stage, is one long call into USD, so Esc waits for it.
 
 ## Add the node
 

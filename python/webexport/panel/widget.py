@@ -21,10 +21,8 @@ except ImportError:  # pragma: no cover - fallback for older Qt5 hosts
 
 from .. import api, preview
 from ..findings import NOT_REPORTED, Finding
-from ..inventory import gather
-from ..progress import Cancelled, finish_first, step
+from ..progress import Cancelled
 from ..settings import WebSettings
-from ..validate import web_census
 from .model import (
     FORMAT_META,
     PALETTE,
@@ -40,7 +38,9 @@ from .model import (
     sentence,
     short_name,
     stopped_text,
+    working_text,
 )
+from .notice import paint_now
 
 HDA_TYPE = "mythandlogic::web_export::1.0"
 FORMAT_PARMS = {"usd_folder": "fmt_usd", "gltf": "fmt_gltf", "x3d": "fmt_x3d", "usdz": "fmt_usdz"}
@@ -529,6 +529,18 @@ class WebExportPanel(QtWidgets.QWidget):
         if node is not None:
             self.set_target_node(node, auto_check=True)
 
+    def start(self, action: str) -> None:
+        """Check or Export from outside the panel, which may have opened a moment ago and still be blank."""
+        from .. import hou_node
+        if hou_node.at_work():
+            return
+        self._say_working(action)
+        hou_node.start_soon(self, lambda: self._run(action))
+
+    def _say_working(self, action: str, *text: str) -> None:
+        for label, words in zip((self.head_label, self.sub_label), working_text(action, *text)):
+            label.setText(words)
+
     def run_check(self) -> None:
         self._run("Check")
 
@@ -543,8 +555,14 @@ class WebExportPanel(QtWidgets.QWidget):
         node, ours = self._node, _is_web_export_node(self._node)
         path = node.path() if node is not None else ""
         formats = self._selected_formats()
+
+        def say(text, _fraction=0.0):
+            self._say_working(action, text)
+            paint_now(self)
         try:
             with _busy():
+                self._say_working(action)
+                paint_now(self)  # before the first long call: Houdini draws nothing until this returns
                 stage = self._active_stage() if formats else None
                 if stage is None:
                     ask = PICK_A_FORMAT if not formats else CONNECT_INPUT if ours else PICK_A_NODE
@@ -553,26 +571,26 @@ class WebExportPanel(QtWidgets.QWidget):
                 results, line, out_dir = None, "", self._resolved_outdir()
                 # The node's own values: a spin box here rounds what it shows.
                 settings = hou_node.web_settings(node) if ours else self._current_settings()
-                with hou_node.working(f"Web Export: {action}"):
+                seen = []  # the scene, as the check read it: the counts at the top come from it
+                with hou_node.working(f"Web Export: {action}", say):
                     if action == "Check":
-                        reports = api.check(stage, formats, jev_on=self.cb_jev.isChecked())
+                        reports = api.check(stage, formats, jev_on=self.cb_jev.isChecked(), on_scene=seen.append)
                     else:
-                        results = api.export(stage, formats, out_dir, settings, jev_on=self.cb_jev.isChecked())
+                        results = api.export(stage, formats, out_dir, settings, jev_on=self.cb_jev.isChecked(),
+                                             on_scene=seen.append)
                         reports = [r.report for r in results]
                         files = sum(len(r.files) for r in results)
                         line = f"Export: wrote {files} file(s) to {out_dir}." if files else "Export: nothing was written."
-                    with finish_first():  # the answer is in: only the counts at the top are left
-                        step("Counting what is in the scene", 1.0)
-                        facts = gather(stage, track_types=web_census.UNTESTED_TYPES).inventory
                 if ours:
                     hou_node.publish(node, reports, line)
                     hou_node._refresh_badge(node)
-            self.render_snapshot(build_snapshot(node_path=path, is_web_export_node=ours, inv=facts,
+            self.render_snapshot(build_snapshot(node_path=path, is_web_export_node=ours, inv=seen[0] if seen else None,
                                                 reports=reports, results=results, headline=line))
         except Cancelled as exc:  # what is on screen stays: it is the last full answer
             text = stopped_text(action, exc.written, formats, bool(self._snapshot.cards))
             if ours:
                 hou_node.stopped(node, action, exc)
+            self.render_snapshot(self._snapshot)
             self._set_status(text)
         except Exception as exc:  # shown in the panel: a traceback in Houdini's console helps nobody
             if ours:
@@ -804,6 +822,7 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
         return None
     # Always a window of its own. Adding a Python tab to a pane has crashed Houdini 22.0.508, with SideFX's
     # own panels too, and in the Solaris desktop it would cover the scene graph a row selects in.
+    before = list(_LIVE_PANELS)  # a closed panel can stay in here, and must never be taken for the new one
     window = desktop.createFloatingPanel(hou.paneTabType.PythonPanel)
     window.setSize(_window_size())
     window.setName("Web Export")
@@ -811,4 +830,4 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
     tab.setActiveInterface(iface)
     tab.setIsCurrentTab()
     # Houdini may build the widget a moment later; then the panel that just came up is the one
-    return tab.activeInterfaceRootWidget() or next(iter(_LIVE_PANELS), None)
+    return tab.activeInterfaceRootWidget() or next((p for p in _LIVE_PANELS if p not in before), None)

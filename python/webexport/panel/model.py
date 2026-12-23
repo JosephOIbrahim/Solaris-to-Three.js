@@ -316,6 +316,12 @@ def answer(findings: list[Finding], reports: Iterable) -> tuple[str, str]:
     return "Ready to export.", "The checks found nothing that changes the look."
 
 
+def working_text(action: str, text: str = "Reading the stage") -> tuple[str, str]:
+    """What is on screen while it works."""
+    hint = "" if "Stopping" in text else " Press Esc to stop."
+    return {"Check": "Checking.", "Export": "Exporting."}[action], f"{text}.{hint}"
+
+
 def stopped_text(action: str, written: list[str], formats: list[str], answered: bool) -> str:
     """What the artist is left with after Esc. `answered`: an earlier check's answer is still shown."""
     left = [f for f in formats if f not in written]

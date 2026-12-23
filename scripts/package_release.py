@@ -50,6 +50,7 @@ REQUIRED_ARCHIVE_MEMBERS = (
     "houdini/scripts/python/webexport_shelf.py",
     "python/webexport/api.py",
     "python/webexport/hou_node.py",
+    "python/webexport/panel/notice.py",
     "python/webexport/panel/widget.py",
     "scripts/install_package.py",
     "scripts/doctor.py",

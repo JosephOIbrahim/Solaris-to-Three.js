@@ -33,6 +33,7 @@ COPIED_IN = "copied into the export folder, path made relative"
 CANT_COPY = "not found, so it can't be copied in"
 ABSOLUTE = "absolute or $VAR asset paths"                    # census labels the writer partly fixes
 OUTSIDE = "files outside the export folder (404 on the web)"
+LAYERS = "layer formats the browser can't read"
 SEVERITY = {"red": "blocks", "amber": "changes", "info": "note"}
 
 # census label -> (feature, becomes, fix). A label not listed here keeps its bucket, under a feature
@@ -70,12 +71,22 @@ VAR_PATH = ("var_path", "a $VAR the export does not expand", "write the path out
 OUTSIDE_FILE = ("outside_file", CANT_COPY, "fix the path, or put the file there")
 
 # writers.usd_folder.PROBLEMS kind -> (feature, becomes, fix). Every one is a block.
+LAYER_FORMAT = TEXTS[LAYERS]
+# A volume file counts as a layer in USD, and no layer format would make a browser draw it.
+VOLUME_FILE = ("volume_file", "not read by the browser's USD, which draws no volumes",
+               "prune the volume before the Web Export node")
+
+
+def _is_volume(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in (".vdb", ".nvdb")
+
+
 PLAN_TEXTS = {
     "unsaved": ("unsaved_layer", "not saved to disk, so a copy would lose it",
                 "save the stage to disk, then export the saved file"),
     "root_format": ("root_format", "can't hold /WebSettings: the root must be editable",
                     "export from a .usd, .usda or .usdc root layer"),
-    "layer_format": TEXTS["layer formats the browser can't read"],
+    "layer_format": LAYER_FORMAT,
     "missing": TEXTS["missing files"],
     "absolute": ABSOLUTE_PATH,
     "var": VAR_PATH,
@@ -161,6 +172,12 @@ def items_for(c: dict, decision: tuple, plan: FolderPlan, inv: Inventory) -> lis
                            and not any(r["resolved"] for r in rows[p])]
                 out.add("blocks", VAR_PATH, len(var), var)
                 out.add("blocks", ABSOLUTE_PATH, len(missing), missing)
+            elif label == LAYERS:
+                bad = [i for ext, ids in c["layers"].items() if ext not in web_census.WEB_LAYERS for i in ids]
+                volumes = [i for i in bad if _is_volume(i)]
+                others = [i for i in bad if not _is_volume(i)]
+                out.add("blocks", VOLUME_FILE, len(volumes), volumes)
+                out.add("blocks", LAYER_FORMAT, len(others), others)
             elif bucket == "red" and label == OUTSIDE:
                 # Outside files are copied in (the plan's note below). An outside path that resolves to
                 # nothing can't be; the census already blocks a missing file or a UDIM set under its own
@@ -173,7 +190,10 @@ def items_for(c: dict, decision: tuple, plan: FolderPlan, inv: Inventory) -> lis
 
     for problem in plan.problems:
         if not ({problem.path, problem.where, _norm(problem.where) if problem.where else ""} & blocked):
-            out.add("blocks", PLAN_TEXTS[problem.kind], 1, [problem.path])
+            texts = PLAN_TEXTS[problem.kind]
+            if texts is LAYER_FORMAT and _is_volume(problem.path):
+                texts = VOLUME_FILE
+            out.add("blocks", texts, 1, [problem.path])
 
     for reason, texts in (("absolute", ABSOLUTE_PATH), ("outside", OUTSIDE_FILE)):
         copied = plan.copied_in.get(reason, {})

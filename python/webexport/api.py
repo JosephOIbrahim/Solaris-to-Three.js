@@ -27,7 +27,7 @@ import shutil
 import tempfile
 import urllib.parse
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from pxr import Sdf, Usd, UsdUtils, Vt
@@ -37,7 +37,7 @@ from .profiles.gltf import GltfProfile
 from .profiles.usd_folder import UsdFolderProfile
 from .profiles.usdz import UsdzProfile
 from .profiles.x3d import X3dProfile
-from .progress import Cancelled, finish_first, step
+from .progress import Cancelled, finish_first, step, tick
 from .report import LossItem, LossReport
 from .settings import WebSettings, read_settings
 from .validate import web_census
@@ -95,12 +95,14 @@ def _materialized(stage: Usd.Stage, text: bool) -> Iterator[Usd.Stage]:
     tmp = Path(tempfile.mkdtemp(prefix="webexport_lop_"))
     try:
         flat = UsdUtils.FlattenLayerStack(stage)
+        tick(0)
         if flat.GetPrimAtPath(HOUDINI_LAYER_INFO):  # before the write: afterwards means writing it all again
             strip = Sdf.BatchNamespaceEdit()
             strip.Add(HOUDINI_LAYER_INFO, Sdf.Path.emptyPath)
             flat.Apply(strip)
         staged = tmp / _stage_name(stage, ".usda" if text else ".usdc")
         flat.Export(str(staged))
+        tick(0)
         live = Usd.Stage.Open(str(staged))
         _state_range(live)
         live.GetRootLayer().Save()
@@ -171,11 +173,21 @@ def _assess_all(stage: Usd.Stage, formats, jev_on: bool, share: float):
 ASK_JEV = False
 
 
-def check(stage: Usd.Stage, formats=FORMATS, jev_on: bool = True) -> list[LossReport]:
-    """The LossReport for each format. Writes nothing to the export folder."""
+# These writers build the whole file in memory and hold a stop only while they save it. The other two
+# write as they go, so once started they finish.
+BUILT_FIRST = {"gltf", "x3d"}
+
+
+def check(stage: Usd.Stage, formats=FORMATS, jev_on: bool = True, on_scene=None) -> list[LossReport]:
+    """The LossReport for each format. Writes nothing to the export folder.
+
+    on_scene(inventory) is called with what the scene holds, for a caller that shows it too."""
     formats = _formats(formats)
     with _materialized(stage, text=False) as live:
-        return [report for report, _writer in _assess_all(live, formats, jev_on, share=1.0)[1]]
+        facts, prepared = _assess_all(live, formats, jev_on, share=1.0)
+        if on_scene is not None:
+            on_scene(facts.inventory)
+        return [report for report, _writer in prepared]
 
 
 def preview_url(entry_file: Path) -> str | None:
@@ -192,7 +204,7 @@ def preview_url(entry_file: Path) -> str | None:
 
 
 def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = None,
-           jev_on: bool = True) -> list[ExportResult]:
+           jev_on: bool = True, on_scene=None) -> list[ExportResult]:
     """Write the stage to each format in out_dir. One ExportResult per format, in order.
 
     An anonymous root layer (a Houdini LOP stage) is flattened and staged to a temporary file
@@ -208,6 +220,8 @@ def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = No
         # Every report before any writer: a writer's read-only variant round-trip can dirty the
         # source root, and a later report must still describe the stage as it arrived.
         facts, prepared = _assess_all(live, formats, jev_on, share=0.5)
+        if on_scene is not None:
+            on_scene(facts.inventory)
         will_write = any(not any(i.severity == "blocks" for i in report.items) for report, _ in prepared)
         if will_write and not stage.GetRootLayer().anonymous and stage.GetRootLayer().realPath:
             src = os.path.dirname(os.path.realpath(stage.GetRootLayer().realPath))
@@ -221,11 +235,11 @@ def export(stage: Usd.Stage, formats, out_dir, settings: WebSettings | None = No
                 continue
             try:
                 step(f"Writing {LABELS[fmt]}", 0.5 + 0.5 * n / len(formats))
+                with nullcontext() if fmt in BUILT_FIRST else finish_first():
+                    result = writer.write(live, facts.inventory, out_dir, settings)
             except Cancelled as stop:
                 stop.written = [r.format for r in results if r.files]
                 raise
-            with finish_first():
-                result = writer.write(live, facts.inventory, out_dir, settings)
             shown = {"usd_folder": result.entry_file, "gltf": page_file(result.entry_file)}.get(fmt)
             url = preview_url(shown) if result.files and shown else None
             if result.files and fmt == "usd_folder" and url is None:  # say why there is no preview

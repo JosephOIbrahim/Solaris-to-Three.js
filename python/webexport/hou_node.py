@@ -24,6 +24,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from time import monotonic
 import webbrowser
 
 import hou  # the one place this is allowed
@@ -90,14 +91,35 @@ def _no_undo():
 _at_work = False
 
 
+_starting = 0.0  # until when a click counts as one already waiting to start
+
+
+def start_soon(widget, work) -> None:
+    """Run work once the widget has painted. A second click in between does nothing.
+
+    The wait ends by itself, so a window closed in between can't leave the buttons dead.
+    """
+    from .panel.notice import GIVE_UP, when_painted
+
+    def go():
+        global _starting
+        _starting = 0.0
+        work()
+    global _starting
+    _starting = monotonic() + GIVE_UP / 1000 + 1
+    when_painted(widget, go)
+
+
 def at_work() -> bool:
-    """True while a check or an export runs. Houdini handles clicks while its progress window is up."""
-    return _at_work
+    """True while a check or an export runs, or is about to. Houdini can handle a click during either."""
+    return _at_work or monotonic() < _starting
 
 
 @contextlib.contextmanager
-def working(name):
-    """Houdini's own progress window for a check or an export. Esc raises progress.Cancelled.
+def working(name, say=None):
+    """Let Esc stop a check or an export, by raising progress.Cancelled. say(text, fraction) shows how far it is.
+
+    Houdini's own progress window reads Esc. It did not appear in 22.0.508, so it can't be what shows the progress.
 
     Everything stays on Houdini's thread, which owns the stage. Without a UI there is nothing to show.
     """
@@ -109,6 +131,8 @@ def working(name):
             return
         with hou.InterruptableOperation("Press Esc to stop", long_operation_name=name, open_interrupt_dialog=True) as op:
             def show(text, fraction):
+                if say is not None:
+                    say(text, fraction)
                 try:
                     op.updateLongProgress(fraction, text)
                 except hou.OperationInterrupted:
@@ -201,18 +225,39 @@ def _publish_error(node, action: str, exc: Exception):
     _refresh_badge(node)
 
 
-def on_check(kwargs):
-    """The report only. This function never writes a file."""
-    from webexport import api
+def _with_notice(node, action: str, work) -> None:
+    """work(node, say), behind a small window that says what is going on. Without a UI: work, now."""
     if at_work():
         return
-    node = kwargs["node"]
+    if not getattr(hou, "isUIAvailable", bool)():
+        work(node, None)
+        return
+    from .panel.notice import notice
+    path, window = node.path(), notice(action, hou.qt.mainWindow())
+
+    def go():
+        try:
+            live = hou.node(path)  # it can be deleted, or its scene closed, before the window has painted
+            if live is not None:
+                work(live, window.say)
+        finally:
+            window.hide()
+    start_soon(window, go)
+
+
+def on_check(kwargs):
+    """The report only. This function never writes a file."""
+    _with_notice(kwargs["node"], "Check", _check)
+
+
+def _check(node, say):
+    from webexport import api
     stage = incoming_stage(node)
     if stage is None:
         publish(node, [], "Check: nothing is connected to the input.")
         return
     try:
-        with working("Web Export: Check"):
+        with working("Web Export: Check", say):
             reports = api.check(stage, formats_for(node), jev_on=api.ASK_JEV)
     except Cancelled as exc:
         stopped(node, "Check", exc)
@@ -226,17 +271,18 @@ def on_check(kwargs):
 
 def on_export(kwargs):
     """Write the folder when nothing blocks, then show the result in the same report."""
+    _with_notice(kwargs["node"], "Export", _export)
+
+
+def _export(node, say):
     from webexport import api
-    if at_work():
-        return
-    node = kwargs["node"]
     stage = incoming_stage(node)
     if stage is None:
         publish(node, [], "Export: nothing is connected to the input.")
         return
     out_dir = _out_dir(node)
     try:
-        with working("Web Export: Export"):
+        with working("Web Export: Export", say):
             results = api.export(stage, formats_for(node), out_dir, web_settings(node), jev_on=api.ASK_JEV)
     except Cancelled as exc:
         stopped(node, "Export", exc)

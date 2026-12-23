@@ -41,6 +41,7 @@ TITLES = {
     "udim_texture": "UDIM texture",
     "materialx_no_uv": "Mesh has no UVs",
     "layer_format": "Layer format a browser can't read",
+    "volume_file": "Volume file a browser can't draw",
     "unsaved_layer": "Layer not saved to disk",
     "var_path": "Path uses a $VAR",
     "dome_texture": "Dome texture is not .hdr",

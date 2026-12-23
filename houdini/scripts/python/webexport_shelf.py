@@ -194,7 +194,7 @@ def check_stage(kwargs: dict[str, Any] | None = None):
         return None
     panel_widget = open_report_panel(kwargs, node=node)
     if panel_widget is not None:
-        panel_widget.run_check()
+        panel_widget.start("Check")
     elif _is_web_export_node(node):
         from webexport import hou_node
         hou_node.on_check({"node": node})
@@ -211,7 +211,7 @@ def export_stage(kwargs: dict[str, Any] | None = None):
         return None
     panel_widget = open_report_panel(kwargs, node=node)
     if panel_widget is not None:
-        panel_widget.run_export()
+        panel_widget.start("Export")
     else:
         from webexport import hou_node
         hou_node.on_export({"node": node})
