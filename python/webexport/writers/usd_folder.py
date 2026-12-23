@@ -149,14 +149,19 @@ def plan_folder(root: Sdf.Layer, resolver_context=None) -> FolderPlan:
             if key:
                 table[path] = key
 
-    # Safety nets: anything ComputeAllDependencies found that the walk above did not.
+    # Safety nets: anything ComputeAllDependencies found that the walk above did not, except what only
+    # Houdini's own prim names.
+    session: set[str] = set()
+    for layer, real in to_read:
+        for path in textures.session_paths(layer).keys() - uses[_norm(real)].keys():
+            session |= {path, _norm(textures.anchor(layer, path)), _norm(textures.locate(layer, path) or path)}
     for asset in assets:
-        if not Ar.IsPackageRelativePath(asset) and os.path.isfile(asset):
+        if _norm(asset) not in session and not Ar.IsPackageRelativePath(asset) and os.path.isfile(asset):
             add(os.path.realpath(asset))
     known = {p.path for p in plan.problems} | {p.where for p in plan.problems}
     known |= {_norm(w) for w in known if w}
     for path in unresolved:
-        if path not in known and _norm(path) not in known:
+        if path not in known | session and _norm(path) not in known | session:
             plan.problems.append(Problem("missing", path, path, root.identifier))
 
     # Destinations: inside keeps its place, outside goes under one subfolder.
@@ -328,6 +333,7 @@ class UsdFolderWriter:
             textures.copy(placed.source, dst)
             if placed.rewrite:
                 layer = _fresh(dst)
+                textures.drop_session_data(layer)
                 table = plan.rewrites.get(_norm(placed.source), {})
                 UsdUtils.ModifyAssetPaths(layer, lambda p, t=table: t.get(p, p), keepEmptyPathsInArrays=True)
                 if placed.dest == plan.root:

@@ -397,6 +397,11 @@ def _each_once(convert, resolved):
     return out
 
 
+def stage_metres(stage) -> float:
+    """Metres per unit. A stage that states none is taken as metres."""
+    return float(UsdGeom.GetStageMetersPerUnit(stage)) if stage.HasAuthoredMetadata("metersPerUnit") else 1.0
+
+
 def expand_vertices(points, normals, uvs, indices):
     """Make POSITION, NORMAL and TEXCOORD_0 parallel arrays, indexed by the same indices.
 
@@ -792,7 +797,7 @@ class GltfWriter:
 
         # M7: normalize stage upAxis (Z-up -> Y-up) and metersPerUnit (!= 1.0) in one root node.
         up_axis = UsdGeom.GetStageUpAxis(stage)
-        mpu = float(UsdGeom.GetStageMetersPerUnit(stage)) if stage.HasAuthoredMetadata("metersPerUnit") else 1.0
+        mpu = stage_metres(stage)
         need_up = up_axis == UsdGeom.Tokens.z
         need_scale = abs(mpu - 1.0) > 1e-6
         if (need_up or need_scale) and glb.doc["scenes"][0]["nodes"]:
@@ -1028,8 +1033,13 @@ class GltfWriter:
         v_aperture = float(attr_value(camera.GetVerticalApertureAttr(), tc) or 20.25)
         h_aperture = float(attr_value(camera.GetHorizontalApertureAttr(), tc) or 0.0)
         clip = attr_value(camera.GetClippingRangeAttr(), tc)
-        znear = max(1e-4, float(clip[0])) if clip else 0.05
-        zfar = max(znear + 1.0, float(clip[1])) if clip else 1000.0
+        # USD measures the range in the camera's own units; glTF in metres, with the node's scale ignored.
+        world = UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(tc)
+        metres = world.TransformDir(Gf.Vec3d(0, 0, -1)).GetLength() * stage_metres(prim.GetStage())
+        znear = max(1e-4, float(clip[0]) * metres) if clip else 0.05
+        zfar = float(clip[1]) * metres if clip else 1000.0
+        if zfar <= znear:
+            zfar = znear + 1.0
         persp: dict = {
             "yfov": 2.0 * math.atan(v_aperture / (2.0 * max(1e-4, focal))),
             "znear": znear,

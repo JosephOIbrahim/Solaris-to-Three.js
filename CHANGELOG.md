@@ -56,6 +56,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Check names lights that are linked to some objects only, and light filters. The page has neither, so a linked scene comes out brighter.
 - Check counts, and holds back on, only the textures the export reads. A RenderMan texture beside a UsdPreviewSurface no longer blocks glTF or X3D.
 - glTF export is about twice as fast on heavy meshes. The file is the same, byte for byte.
+- A camera's clipping range is written in metres in glTF. A centimetre scene with a near clip of 1 used to open black.
+- A .usda saved from Houdini is no longer held back by Houdini's own HoudiniLayerInfo prim, and that prim stays out of what is written.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
 - **A renderer's own material was left behind without a word.** A material with a RenderMan, Arnold or other renderer surface beside a UsdPreviewSurface or MaterialX one now has its own line in every format's report, naming what is lost and what is shown instead. It is a note to check, not a block. The USD Folder no longer also calls that renderer's shader grey.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.

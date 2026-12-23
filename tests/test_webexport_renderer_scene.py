@@ -1,10 +1,12 @@
 """A scene lit and shaded for another renderer: what Check counts must be what the file holds."""
+import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 
 try:
-    from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdShade
+    from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade
 except ImportError as exc:
     raise unittest.SkipTest(f"usd-core is not installed: {exc}")
 
@@ -79,6 +81,74 @@ class RendererSceneTest(unittest.TestCase):
         UsdLux.LightFilter.Define(self.stage, "/w/barn")
         UsdLux.LightAPI(lamp.GetPrim()).CreateFiltersRel().AddTarget("/w/barn")
         self.assertEqual(self.features()["light_shaping"].examples, ["/w/lamp (light filter)"])
+
+    def clip(self, metres, scale=1.0):
+        UsdGeom.SetStageMetersPerUnit(self.stage, metres)
+        cam = UsdGeom.Camera.Define(self.stage, "/rig/cam")
+        cam.CreateClippingRangeAttr((1.0, 2000.0))
+        rig = UsdGeom.Xform.Define(self.stage, "/rig")
+        rig.ClearXformOpOrder()
+        rig.MakeMatrixXform().Set(Gf.Matrix4d().SetScale(scale))
+        with tempfile.TemporaryDirectory() as out:
+            entry = api.export(self.stage, ["gltf"], out)[0].entry_file
+            data = Path(entry).read_bytes()
+        persp = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])["cameras"][0]["perspective"]
+        return round(persp["znear"], 6), round(persp["zfar"], 6)
+
+    def test_the_clipping_range_is_in_metres_like_the_rest_of_the_file(self):
+        """A centimetre scene with a near clip of 1 came out black: everything was nearer than 1 metre."""
+        self.assertEqual(self.clip(1.0), (1.0, 2000.0))
+        self.assertEqual(self.clip(0.01), (0.01, 20.0))
+        self.assertEqual(self.clip(0.01, scale=10.0), (0.1, 200.0), "a scaled rig scales the camera's own units")
+
+
+class HoudiniSessionPrimTest(unittest.TestCase):
+    """A .usda saved from Houdini keeps /HoudiniLayerInfo, which names op: paths and session files."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name) / "src"
+        self.dir.mkdir()
+        self.out = Path(folder.name) / "out"
+        for name in ("shared.png", "session.vdb"):
+            (self.dir / name).write_bytes(b"x")
+        (self.dir / "scene.usda").write_text("""#usda 1.0
+(
+    defaultPrim = "w"
+)
+def HoudiniLayerInfo "HoudiniLayerInfo" (
+    customData = {
+        asset[] HoudiniVolumeFilePaths = [@op:/stage/floor/sopnet/OUT.sop.volumes@, @./session.vdb@, @./shared.png@]
+    }
+)
+{
+}
+def Xform "w"
+{
+    custom asset note = @./shared.png@
+}
+""", encoding="utf-8")
+        self.stage = Usd.Stage.Open(str(self.dir / "scene.usda"))
+
+    def test_it_holds_nothing_back(self):
+        for report in api.check(self.stage):
+            self.assertEqual([i.feature for i in report.items if i.severity == "blocks"], [], report.format)
+
+    def test_it_is_not_exported_and_the_source_is_untouched(self):
+        before = (self.dir / "scene.usda").read_bytes()
+        result = api.export(self.stage, ["usd_folder"], self.out)[0]
+        self.assertNotIn("HoudiniLayerInfo", Path(result.entry_file).read_text(encoding="utf-8"))
+        names = {Path(f).name for f in result.files}
+        self.assertIn("shared.png", names, "a file the scene uses as well still goes along")
+        self.assertNotIn("session.vdb", names)
+        self.assertEqual((self.dir / "scene.usda").read_bytes(), before)
+        self.assertFalse(self.stage.GetRootLayer().dirty)
+
+    def test_a_uri_the_scene_itself_uses_still_blocks(self):
+        self.stage.GetPrimAtPath("/w").GetAttribute("note").Set(Sdf.AssetPath("op:/stage/tex"))
+        self.stage.GetRootLayer().Save()
+        self.assertIn("uri_path", {i.feature for i in api.check(self.stage, ["usd_folder"])[0].items})
 
 
 if __name__ == "__main__":

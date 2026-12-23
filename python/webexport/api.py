@@ -30,7 +30,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from pxr import Sdf, Usd, UsdUtils, Vt
+from pxr import Usd, UsdUtils, Vt
 
 from .inventory import ONE_FRAME, _norm, gather, inside, one_frame_only
 from .profiles.gltf import GltfProfile
@@ -40,6 +40,7 @@ from .profiles.x3d import X3dProfile
 from .progress import Cancelled, finish_first, step
 from .report import LossItem, LossReport
 from .settings import WebSettings, read_settings
+from .textures import drop_session_data
 from .validate import web_census
 from .writers.base import ExportResult
 from .writers.gltf import GltfWriter
@@ -52,7 +53,6 @@ FORMATS = ("usd_folder", "gltf", "x3d", "usdz")  # splats after that.
 LABELS = {"usd_folder": "USD Folder", "gltf": "glTF", "x3d": "X3D", "usdz": "USDZ"}  # as the artist reads them
 REPO = Path(__file__).resolve().parents[2]
 PORT = 5180  # server/serve.mjs
-HOUDINI_LAYER_INFO = "/HoudiniLayerInfo"  # Houdini session data; never part of a web export
 PREVIEW_MISSING = "no preview: only an export under stages/ is served"
 PREVIEW_FIX = "export under stages/ to get a preview link"
 
@@ -95,10 +95,7 @@ def _materialized(stage: Usd.Stage, text: bool) -> Iterator[Usd.Stage]:
     tmp = Path(tempfile.mkdtemp(prefix="webexport_lop_"))
     try:
         flat = UsdUtils.FlattenLayerStack(stage)
-        if flat.GetPrimAtPath(HOUDINI_LAYER_INFO):  # before the write: afterwards means writing it all again
-            strip = Sdf.BatchNamespaceEdit()
-            strip.Add(HOUDINI_LAYER_INFO, Sdf.Path.emptyPath)
-            flat.Apply(strip)
+        drop_session_data(flat)  # before the write: afterwards means writing it all again
         staged = tmp / _stage_name(stage, ".usda" if text else ".usdc")
         flat.Export(str(staged))
         live = Usd.Stage.Open(str(staged))

@@ -17,27 +17,57 @@ from pathlib import Path
 
 from pxr import Ar, Sdf, UsdUtils
 
+HOUDINI_LAYER_INFO = "/HoudiniLayerInfo"  # Houdini session data; never part of a web export
 BLOCKED_FORMATS = {".rat": "Karma's mipmapped .rat", ".tx": "a .tx mipmap"}
 USD_LAYERS = {".usd", ".usda", ".usdc"}  # layers whose asset paths can be read and rewritten; not .usdz
 _UDIM = re.compile(r"<udim>", re.IGNORECASE)
 
 
-def authored_paths(layer: Sdf.Layer) -> list[str]:
-    """Every asset path a layer authors, as written, each once: sublayers, references and payloads
-    in every variant, attribute values and time samples, metadata. Reads only: ModifyAssetPaths with
-    an identity function edits nothing, and an edit would be undone from disk and reported."""
+def _read(layer: Sdf.Layer) -> dict[str, None]:
+    """The asset paths a layer authors, in order. USD hands each one over once, however often it is used."""
     seen: dict[str, None] = {}
-    was_dirty = layer.dirty
 
     def visit(path):
         if path:
-            seen.setdefault(path, None)
+            seen.setdefault(path)
         return path
 
     UsdUtils.ModifyAssetPaths(layer, visit, keepEmptyPathsInArrays=True)
+    return seen
+
+
+def session_paths(layer: Sdf.Layer) -> dict[str, None]:
+    """The asset paths on Houdini's own prim, such as op: paths, which mean nothing outside its session."""
+    if not layer.GetPrimAtPath(HOUDINI_LAYER_INFO):
+        return {}
+    alone = Sdf.Layer.CreateAnonymous()
+    Sdf.CopySpec(layer, HOUDINI_LAYER_INFO, alone, HOUDINI_LAYER_INFO)
+    return _read(alone)
+
+
+def drop_session_data(layer: Sdf.Layer) -> None:
+    """Take Houdini's own prim out of a layer that is on its way to the web."""
+    if layer.GetPrimAtPath(HOUDINI_LAYER_INFO):
+        edit = Sdf.BatchNamespaceEdit()
+        edit.Add(HOUDINI_LAYER_INFO, Sdf.Path.emptyPath)
+        layer.Apply(edit)
+
+
+def authored_paths(layer: Sdf.Layer) -> list[str]:
+    """Every asset path a layer authors, as written, each once: sublayers, references and payloads
+    in every variant, attribute values and time samples, metadata. Houdini's own prim is left out: it
+    is not exported. Reads only: ModifyAssetPaths with an identity function edits nothing, and an edit
+    would be undone from disk and reported."""
+    was_dirty = layer.dirty
+    seen = _read(layer)
     if layer.dirty and not was_dirty:  # never expected; never leave a source layer edited
         layer.Reload(force=True)
         raise RuntimeError(f"reading asset paths edited {layer.identifier}; it was reloaded from disk")
+    if session_paths(layer):  # the scene may use one of them too, so read the layer again without the prim
+        scene = Sdf.Layer.CreateAnonymous()
+        scene.TransferContent(layer)
+        drop_session_data(scene)
+        seen = _read(scene)
     return list(seen)
 
 
