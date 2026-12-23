@@ -83,6 +83,7 @@ class RenderManTest(unittest.TestCase):
         [material] = self.gltf["materials"]
         ext = {k.removeprefix("KHR_materials_"): v for k, v in material.get("extensions", {}).items()}
         self.assertLessEqual({k for k in material.get("extensions", {})}, set(self.gltf.get("extensionsUsed", [])))
+        self.items = result.report.items
         self.rows = [i for i in result.report.items
                      if i.feature in ("renderer_translated", "renderer_surface", "material_input", "shader_not_read")]
         return material, ext, " | ".join(f"{i.feature}: {i.becomes} {i.fix}" for i in self.rows)
@@ -291,7 +292,7 @@ class RenderManTest(unittest.TestCase):
                 material, _, said = self.pattern(manifold=manifold)
                 self.assertNotIn("baseColorTexture", material["pbrMetallicRoughness"])
                 self.assertIn(words, said)
-        for manifold in ({}, {"scaleS": 1.0, "invertT": 1, "name_uvSet": ""}, {"enableTransforms": 0, "scaleS": 4.0, "angle": 90.0}):
+        for manifold in ({}, {"randomize": 0, "rAngleMax": 90.0, "seed": 7}, {"warpAmount": 0.5}, {"scaleS": 1.0, "invertT": 1, "name_uvSet": ""}, {"enableTransforms": 0, "scaleS": 4.0, "angle": 90.0}):
             with self.subTest(**manifold):  # RenderMan ignores transforms that are switched off
                 self.assertIn("baseColorTexture", self.pattern(manifold=manifold)[0]["pbrMetallicRoughness"])
 
@@ -304,6 +305,33 @@ class RenderManTest(unittest.TestCase):
             accessor = self.gltf["accessors"][primitive["attributes"]["TEXCOORD_0"]]
             view = self.gltf["bufferViews"][accessor["bufferView"]]
             self.assertAlmostEqual(struct.unpack_from("<f", raw, at + view.get("byteOffset", 0) + accessor.get("byteOffset", 0))[0], want, 5)
+
+    def test_a_uv_set_the_mesh_does_not_have(self):
+        for name, missing in (("uv9", True), ("st2", False), ("", False)):
+            with self.subTest(name=name):
+                self.pattern(manifold={"name_uvSet": name})
+                self.assertEqual(any(i.feature == "uv_set" and "uv9" in i.examples[0] for i in self.items), missing)
+
+    def test_houdini_s_own_grey_preview_does_not_beat_a_partial_translation(self):
+        file = png(self.root / "wood.png")  # one pixel: ff 80 40
+        moved = [("diffuseColor", "PxrTexture", "resultRGB", {"filename": str(file), "saturation": 0.5})]
+        noise = [("diffuseColor", "PxrFractal", "resultRGB", {})]
+        grey, orange = (0.8, 0.8, 0.8), (0.8, 0.4, 0.1)
+        for wires, colour, name, want, words in (
+                (moved, grey, "surf_preview", (1.0, 0.2159, 0.0513), "its average colour is used"),
+                (noise, grey, "surf_preview", (0.18, 0.18, 0.18), "RenderMan's default is used, so it is flat grey"),
+                (noise, orange, "surf_preview", orange, "one flat colour with no texture"),
+                (noise, grey, "my_preview", grey, "one flat colour with no texture")):
+            with self.subTest(name=name, words=words):
+                stage = self.stage(wires=wires, stand_in=False)
+                preview = UsdShade.Shader.Define(stage, f"/s/m/{name}")
+                preview.CreateIdAttr("UsdPreviewSurface")
+                preview.CreateInput("diffuseColor", T.Color3f).Set(colour)
+                self.material.CreateSurfaceOutput().ConnectToSource(preview.ConnectableAPI(), "surface")
+                material, _, said = self.export(stage)
+                for got, expected in zip(material["pbrMetallicRoughness"]["baseColorFactor"], want):
+                    self.assertAlmostEqual(got, expected, 3)
+                self.assertIn(words, said)
 
     def test_disney(self):
         material, ext, said = self.export(self.stage("PxrDisneyBsdf", baseColor=(0.8, 0.2, 0.1), metallic=1.0, roughness=0.4))

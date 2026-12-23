@@ -261,7 +261,8 @@ def read_look(material, tc: Usd.TimeCode = Usd.TimeCode.Default(), fmt: str = "g
     that can be translated; every other format takes the stand-in beside it.
 
     A translation whose main colour or roughness cannot be read gives way to the stand-in, and the
-    result's `blocked` says why. With no stand-in, a flat translation is still better than grey.
+    result's `blocked` says why. With no stand-in, or only the grey one Houdini adds by itself, a flat
+    translation is still better.
     """
     from .renderman import translate
     look = translate(material, tc) if fmt == "gltf" and material else None
@@ -272,8 +273,17 @@ def read_look(material, tc: Usd.TimeCode = Usd.TimeCode.Default(), fmt: str = "g
     if not look.blocked and not stand_in_wanted(material):
         return look
     stand_in = read_surface(material, tc)
+    if not stand_in_wanted(material) and _automatic(material, stand_in):
+        return look
     stand_in.blocked = look.blocked
     return stand_in
+
+
+def _automatic(material, look: Surface) -> bool:
+    """True for the UsdPreviewSurface Houdini puts on a RenderMan material by itself. It goes by the name
+    Houdini gives it, and by there being no look in it: a colour or an image means someone worked on it."""
+    return (surface_shader(material).GetPrim().GetName() == "surf_preview" and not look.maps
+            and max(look.base) - min(look.base) < 1e-4 and not look.metal and not max(look.emissive))
 
 
 def _web_reads(shader) -> bool:

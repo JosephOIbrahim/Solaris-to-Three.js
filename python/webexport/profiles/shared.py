@@ -12,7 +12,7 @@ from ..inventory import Inventory, one_frame_only
 from ..lights import AREA, PUNCTUAL, light_linked, lost_shaping
 from ..meshes import attr_value, display_color, drawn, material_parts
 from ..report import LossItem, LossReport
-from ..surfaces import MATERIALS, STAND_IN, losses, read_look, stand_in_wanted
+from ..surfaces import MATERIALS, STAND_IN, gltf_maps, losses, read_look, stand_in_wanted, x3d_maps
 
 NAMES = {"gltf": "glTF", "x3d": "X3D"}
 
@@ -96,12 +96,14 @@ def left_behind_items(inv: Inventory, stage: Usd.Stage | None = None, fmt: str =
             continue
         stand_in = "UsdPreviewSurface" if m.kind == "preview" else "MaterialX surface"
         theirs = " or ".join(m.left_behind)
-        why = read_look(UsdShade.Material(stage.GetPrimAtPath(m.path))).blocked if stage is not None and fmt == "gltf" else []
+        look = read_look(UsdShade.Material(stage.GetPrimAtPath(m.path))) if stage is not None and fmt == "gltf" else None
+        why = look.blocked if look else []
+        flat = ", which is one flat colour with no texture" if look and not look.maps else ""
         chosen = fmt == "gltf" and stage is not None and stand_in_wanted(UsdShade.Material(stage.GetPrimAtPath(m.path)))
         if chosen:
             say = f"{MATERIALS} asks for the {stand_in}, so its {theirs} is not used"
         elif why:
-            say = (f"its {theirs} can't be translated because of {', '.join(why)}, so it shows the {stand_in} beside it. "
+            say = (f"its {theirs} can't be translated because of {', '.join(why)}, so it shows the {stand_in} beside it{flat}. "
                    "Bake that to a PNG or JPEG file to have it translated")
         else:
             say = f"the web can't draw its {theirs}, so it shows the {stand_in} beside it. Check that it looks right"
@@ -121,7 +123,8 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
     if stage is None:
         return []
     items, shapes, nested, skinned, colours, no_uv = [], [], [], [], [], []
-    surfaces: dict[str, bool] = {}  # material path -> does it use an image map
+    other_uv: list[str] = []
+    surfaces: dict[str, str | None] = {}  # material path -> the UV set its image maps ask for, "" for any
     for prim in drawn(stage, tc):
         path = str(prim.GetPath())
         if prim.IsA(UsdGeom.PointInstancer):
@@ -135,14 +138,18 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
         if joints and joints.HasValue():
             skinned.append(path)
         mapped = bare = False
+        asked = []
         for _, material, _faces in material_parts(prim):
             if material is None:
                 bare = True
                 continue
             key = str(material.GetPath())
             if key not in surfaces:
-                surfaces[key] = bool(read_look(material, tc, fmt).maps)
-            mapped = mapped or surfaces[key]
+                look = read_look(material, tc, fmt)
+                kept = (gltf_maps if fmt == "gltf" else x3d_maps)(look)[0]
+                surfaces[key] = next((ref.uv for ref in kept.values() if ref.uv), "") if look.maps else None
+            mapped = mapped or surfaces[key] is not None
+            asked.append(surfaces[key])
         if bare:
             opacity = primvars.FindPrimvarWithInheritance("displayOpacity")
             faded = opacity and opacity.HasValue() and any(v < 1.0 for v in attr_value(opacity.GetAttr(), tc) or ())
@@ -152,6 +159,8 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
                                                                                 "VtArray<GfVec2h>")
                               for p in primvars.GetPrimvarsWithValues()):
             no_uv.append(path)
+        elif missing := sorted({name for name in asked if name and not primvars.GetPrimvar(name).HasValue()}):
+            other_uv.append(f"{path} ({', '.join(missing)})")
     if shapes:
         items.append(_item("changes", "not_a_mesh", shapes, "dropped; only polygon meshes are written",
                            "convert it to polygons before the export"))
@@ -167,6 +176,9 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
     if no_uv:
         items.append(_item("changes", "no_uv", no_uv, "its texture cannot be placed without UVs",
                            "add UVs in Houdini"))
+    if other_uv:
+        items.append(_item("changes", "uv_set", other_uv, "the mesh does not have the UV set its texture asks for, so its main UVs are used",
+                           "add that UV set, or name the right one in the material"))
     told = translations(stage, inv, tc) if fmt == "gltf" else {}  # their own rows say what they lose
     lost = {path: names for path, names in material_losses(stage, inv, fmt, tc).items() if path not in told}
     if lost:

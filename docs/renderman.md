@@ -10,7 +10,7 @@ It is a translation, not a match. Compare it with your render before you publish
 |---|---|
 | A RenderMan surface this page reads | The translation |
 | The same, with a pattern on its main colour or roughness that no `.glb` can hold, and a stand-in | The stand-in. The report names the pattern |
-| The same, with no stand-in | The translation, with the flat value under the wire. The report names the pattern |
+| The same, with no stand-in, or only the plain grey `surf_preview` Houdini adds by itself | The translation. In place of the pattern, its image's average colour, or else the flat value under the wire. The report says which, and says when that is flat grey |
 | Any other renderer surface, Lama included, and a stand-in | The stand-in |
 
 A stand-in is the UsdPreviewSurface or MaterialX surface beside the RenderMan one. USD Folder, USDZ and X3D always use it.
@@ -69,9 +69,9 @@ A PNG or JPEG wired straight into the main colour, the roughness, the glow, pres
 | On the pattern node | What happens |
 |---|---|
 | `swrap`, `twrap` | Periodic and clamp carry over. Black outside the image is lost |
-| PxrManifold2D `name_uvSet` | The image uses that UV set. A file holds one set, so maps on a second one are left out |
+| PxrManifold2D `name_uvSet` | The image uses that UV set. A file holds one set, so maps on a second one are left out. A mesh without that set uses its main UVs, and the report says so |
 | PxrManifold2D transforms | A moved, tiled, turned or mirrored image is left out, unless `enableTransforms` is off |
-| `randomize`, `warp`, `primvarS` | The image is left out |
+| `randomize`, `warp`, `primvarS` | The image is left out. With `randomize` off or nothing in `warp`, their settings are ignored, as in RenderMan |
 | `colorScale`, `colorOffset`, `saturation`, `firstChannel` | The image is left out. `alphaScale` and `alphaOffset` count only when the alpha is what is wired |
 | `linearize` on a colour | The same as glTF, which always reads colour as sRGB. Off, the image looks darker than in RenderMan, and the report says so |
 | `linearize` on any other input | Lost |

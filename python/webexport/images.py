@@ -110,6 +110,28 @@ def read_channel(path: Path, channel: str) -> tuple[int, int, bytes]:
     return width, height, bytes(out)
 
 
+def average(path: Path) -> tuple[float, float, float] | None:
+    """The mean colour of an sRGB image, in linear light. None when it cannot be decoded here."""
+    if not can_decode(path):
+        return None
+    try:
+        if _pil is not None:
+            with _pil.open(path) as image:
+                planes = image.convert("RGB")
+                planes.thumbnail((256, 256))
+                counts = planes.histogram()
+        else:
+            counts = []
+            for channel in "rgb":
+                plane = read_channel(path, channel)[2]
+                counts += [plane.count(v) for v in range(256)]
+    except (OSError, ValueError, struct.error, zlib.error, IndexError):
+        return None
+    linear = [v / 255 / 12.92 if v <= 10 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in range(256)]
+    return tuple(sum(n * linear[v] for v, n in enumerate(counts[256 * c:256 * (c + 1)])) / max(1, sum(counts[256 * c:256 * (c + 1)]))
+                 for c in range(3))
+
+
 def write_rgb(width: int, height: int, rgb: bytes) -> bytes:
     def chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))

@@ -66,6 +66,7 @@ TITLES = {
     "unbound_mesh": "Mesh has no material",
     "display_color": "Display colour flattened",
     "no_uv": "Mesh has no UVs",
+    "uv_set": "UV set is missing",
     "subdivision": "Subdivision surface",
     "skinning": "Skinned mesh",
     "volume": "Volume",
@@ -87,7 +88,7 @@ NOUNS = {
     **dict.fromkeys(("renderer_surface", "renderer_translated", "shader_not_read", "materialx", "material_input"), "materials"),
     **dict.fromkeys(("area_light", "approximated_light", "ignored_light", "light_dropped", "light_not_read",
                      "light_shaping", "light_linking", "rect_light", "disk_light", "punctual_light"), "lights"),
-    **dict.fromkeys(("subdivision", "unbound_mesh", "no_uv", "materialx_no_uv", "skinning", "display_color"), "meshes"),
+    **dict.fromkeys(("subdivision", "unbound_mesh", "no_uv", "uv_set", "materialx_no_uv", "skinning", "display_color"), "meshes"),
     **dict.fromkeys(("not_a_mesh", "untested_prim_type", "one_frame", "animated_attribute"), "objects"),
 }
 # topic -> what it does to the picture. Said in the headline once it holds for half of the scene's

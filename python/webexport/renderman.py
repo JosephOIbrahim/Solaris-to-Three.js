@@ -18,11 +18,13 @@ The result says what it could not do, in three lists the report reads:
 from __future__ import annotations
 
 import math
+from pathlib import Path
 import re
 
 from pxr import Usd, UsdShade
 
-from .surfaces import (IMAGE_TYPES, MapRef, Surface, clamp01, input_value, resolve_asset, upstream)
+from . import images
+from .surfaces import (IMAGE_TYPES, MapRef, Surface, attr_value, clamp01, input_value, resolve_asset, upstream)
 
 DIELECTRIC = 0.04  # what glass and plastic reflect facing the camera, and what glTF assumes: ior 1.5
 OFF = 1e-4
@@ -72,6 +74,8 @@ _CHANNELS = {"resultRGB": "rgb", "resultR": "r", "resultG": "g", "resultB": "b",
              "rgb": "rgb", "r": "r", "g": "g", "b": "b", "a": "a"}
 _DIRECTX = 1
 _TILES = re.compile(r"<(udim|u|v)>|_MAPID_", re.IGNORECASE)
+
+_RANDOM = re.compile(r"r[A-Z]|.*[sS]eed")  # rAngleMax and the like
 
 _AMOUNTS = {  # lobe -> what turns it on
     "diffuse": ("diffuseGain",), "specular": ("specularFaceColor", "specularEdgeColor"),
@@ -123,6 +127,7 @@ class _Reader:
     def __init__(self, shader, defaults: dict, tc: Usd.TimeCode):
         self.shader, self.defaults, self.tc = shader, defaults, tc
         self.asides: list[str] = []    # what the last image() loses on the way
+        self.file: Path | None = None  # the file the last image() found, usable or not
         self.placed: set[str] = set()  # inputs whose pattern was put in the file, or said to be lost
 
     def __call__(self, name: str):
@@ -153,7 +158,7 @@ class _Reader:
         """(the image an input is wired to, why it cannot be used)."""
         nodes = self.driver(name)
         self.placed.add(name)
-        self.asides = []
+        self.asides, self.file = [], None
         if not nodes:
             return None, ""
         outputs = [a.GetName().rpartition(":")[2] for a in self.shader.GetInput(name).GetValueProducingAttributes()]
@@ -192,6 +197,7 @@ class _Reader:
         path = resolve_asset(source.GetAttr(), value, self.tc) if hasattr(value, "path") else None
         if path is None or not path.is_file():
             return None, "from a texture that was not found"
+        self.file = path
         return path, ""
 
     def _settings(self, node, kind: str, outputs):
@@ -225,12 +231,29 @@ class _Reader:
         if self.changed(node, "invertS", 0) or self.changed(node, "invertT", 1):
             return None, "from a texture placed back to front or upside down"
         known = {"enableTransforms", "invertS", "invertT", "name_uvSet", *_PLACES}
+        random = self.changed(node, "randomize", 0)  # the switch for rAngleMax, the seeds and the rest
+        warp = node.GetInput("warp")
+        if not (warp and (warp.HasConnectedSource() or self.changed(node, "warp", 0))):
+            known.add("warpAmount")  # how much of the warp: with none, nothing
         for inp in node.GetInputs():
-            n = inp.GetBaseName()  # randomize, warp, primvarS and what a later version adds: each moves the texture
+            n = inp.GetBaseName()
+            if not random and _RANDOM.match(n):
+                continue
+            # randomize, warp, primvarS and what a later version adds: each moves the texture
             if n not in known and (inp.HasConnectedSource() or self.changed(node, n, "" if isinstance(
                     input_value(inp, self.tc), str) else 0)):
                 return None, f"from a texture placed by {n}"
         return str(input_value(node.GetInput("name_uvSet"), self.tc) or "") or None, ""
+
+    def flat(self, name: str) -> tuple[tuple | None, str]:
+        """(one colour for an image that cannot go in, where it came from), after image(name) said why.
+        None is the value the input has without its wire: the artist's own, or RenderMan's default."""
+        colour = images.average(self.file) if self.file else None
+        if colour:
+            return colour, "its average colour is used"
+        authored = attr_value(self.shader.GetInput(name).GetAttr(), self.tc) is not None
+        plain = " so it is flat grey" if _grey(self(name)) and max(self(name)) < 0.95 else ""
+        return None, ("the flat value under it is used" if authored else "RenderMan's default is used") + ("," + plain if plain else "")
 
     def linearized(self, name: str) -> bool:
         """True when RenderMan turns this image from sRGB to linear itself. A UsdUVTexture is left alone."""
@@ -258,6 +281,16 @@ def _put(look: Surface, read: _Reader, name: str, slot: str, matters: bool = Tru
         if matters:
             look.blocked.append(why)
     return ref is not None
+
+
+def _flat_colour(look: Surface, read: _Reader, name: str, gain: float) -> None:
+    """The main colour when its image or pattern stays behind."""
+    if not read.driver(name):
+        return
+    colour, words = read.flat(name)
+    if colour:
+        look.base = tuple(clamp01(c * gain) for c in colour)
+    look.lost = [f"{why} ({words})" if why.startswith(f"{name}, ") else why for why in look.lost]
 
 
 def _belongs(name: str, lobes) -> bool:
@@ -463,6 +496,8 @@ def _pxr_surface(read: _Reader, shader, look: Surface) -> None:
         look.tint = (clamp01(gain),) * 3
         if clearer:
             look.transmission = 1.0
+    elif gain > OFF:
+        _flat_colour(look, read, source, gain)
     rough = None
     if glass:
         rough = "glassRefractionRoughness" if read.driver("glassRefractionRoughness") else "glassRoughness"
@@ -510,7 +545,9 @@ def _disney(read: _Reader, shader, look: Surface) -> None:
     if read("anisotropic"):
         look.lost.append("anisotropy")
     look.emissive = read("emitColor")
-    if _put(look, read, "baseColor", "color") and under > OFF:
+    if not _put(look, read, "baseColor", "color"):
+        _flat_colour(look, read, "baseColor", 1.0)
+    elif under > OFF:
         look.lost.append("subsurface colour under a texture")
     _put(look, read, "roughness", "rough")
     _put(look, read, "metallic", "metal")
