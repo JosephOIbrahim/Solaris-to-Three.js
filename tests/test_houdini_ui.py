@@ -90,8 +90,8 @@ class HoudiniAssetManifestTests(unittest.TestCase):
         self.assertEqual(iface.get("label"), "Web Export")
         self.assertEqual(iface.get("icon"), "webexport")
         self.assertEqual(iface.get("showNetworkNavigationBar"), "true")
-        self.assertIsNotNone(iface.find("includeInToolbarMenu"))
-        self.assertIsNotNone(iface.find("includeInPaneTabMenu"))
+        for menu in ("includeInToolbarMenu", "includeInPaneTabMenu"):  # docking it has crashed Houdini
+            self.assertIsNone(iface.find(menu))
 
         script = iface.find("script")
         self.assertIsNotNone(script)

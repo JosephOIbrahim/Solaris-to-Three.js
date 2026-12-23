@@ -36,8 +36,8 @@ def onNodePathChanged(node):
     if _PANEL is not None and hasattr(_PANEL, "on_node_path_changed"):
         _PANEL.on_node_path_changed(node)
 ]]></script>
-    <includeInToolbarMenu menu_position="200" create_separator="false"/>
-    <includeInPaneTabMenu menu_position="650" create_separator="false"/>
+    <!-- In no pane menu on purpose: adding a Python tab to a docked pane has crashed Houdini 22.0.508.
+         The shelf and the Web Export menu open it in a window of its own. -->
     <help><![CDATA[= Web Export =
 
 Check a Solaris stage for the web, fix what stops it, export it and preview the page.

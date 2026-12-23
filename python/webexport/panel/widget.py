@@ -769,6 +769,7 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
     desktop = hou.ui.curDesktop() if hou is not None and hasattr(getattr(hou, "ui", None), "curDesktop") else None
     if desktop is None:
         return None
+    # A tab that is already open is safe to show. A second one would be one more risky open, on the same node.
     tabs = desktop.paneTabs()
     for tab in tabs:
         if tab.type() == hou.paneTabType.PythonPanel:

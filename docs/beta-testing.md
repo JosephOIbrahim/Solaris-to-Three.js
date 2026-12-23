@@ -27,7 +27,7 @@ Open any Solaris `/stage` scene (or load `fixtures/stage/shot.usda` with a Subla
 
 - **Top Menu Bar:** `Web Export -> Add a Web Export Node` or `Web Export -> Open the Panel`
 - **Custom Shelf:** `+ -> Shelves -> Web Export`
-- **Python Panel:** `+ -> New Pane Tab Type -> Web Export`
+- **Python Panel:** **Panel** on the Web Export shelf, or the **Web Export** menu
 - **TAB Menu in `/stage`:** `File IO/Export -> Web Export`
 
 ## 3. What We Most Want Tested in Beta
@@ -36,7 +36,7 @@ Open any Solaris `/stage` scene (or load `fixtures/stage/shot.usda` with a Subla
    - Does **Check** accurately predict what survives and what changes before writing?
    - Are there MaterialX nodes, light rigs, instancers, or texture paths (`../`, UDIM, `.rat`, `.tx`, `.exr`) where the report disagreed with what rendered in the browser?
 2. **Houdini 22 GUI Ergonomics:**
-   - Opening the **Web Export** Python Panel (docked and floating), switching LOP nodes via the navigation bar, and clicking **Check / Export / Preview** in a live GUI session (note whether Preview flashes a console or stalls the UI).
+   - Opening the **Web Export** Python Panel from the shelf, switching LOP nodes via the navigation bar, and clicking **Check / Export / Preview** in a live GUI session (note whether Preview flashes a console or stalls the UI).
    - Verifying all four formats (**USD Folder**, **glTF**, **X3D**, **USDZ**) in the panel's rows and clicking a prim to select it in the Scene Graph.
 3. **Apple Quick Look (`.usdz`):**
    - Opening an exported `.usdz` on macOS or iOS Quick Look and comparing framing, materials, and lighting against the loss report.

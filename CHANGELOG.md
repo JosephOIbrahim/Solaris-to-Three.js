@@ -15,7 +15,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `viewer/page/three/`, the parts of three r187 the page imports, copied from npm by `tools/vendor_three.py`.
 - `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
-- **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own.
+- **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It opens in a window of its own, and is no longer in the pane tab menus: docking a Python Panel has crashed Houdini 22.0.508.
 - **Preview from any output folder**, with no Node.js, in your browser: `webexport.preview` serves the export folder to this machine only.
 - **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
 - `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.

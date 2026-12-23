@@ -22,7 +22,7 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 
 - **Main menu (`Web Export`, before Help):** **Add Web Export Node**, **Open the Panel**, **Check**, **Export**, **Preview**, **Show the Shelf** and **Check the Installation...**.
 - **Shelf (`Web Export`):** choose **Show the Shelf** in the menu once and it stays in your shelf set. Five tools: **Add Node** adds the node below the selected or display LOP, **Panel** opens the panel, and **Check**, **Export** and **Preview** do what the panel's buttons do, in the panel.
-- **Python Panel (`Web Export`):** opens in a window of its own, or from any pane's `+ -> New Pane Tab Type -> Web Export`. Save your scene before you dock it: adding a Python Panel tab, of any kind, has crashed Houdini 22.0.508. It follows the node you select in `/stage`.
+- **Python Panel (`Web Export`):** opens in a window of its own, from the shelf or the **Web Export** menu. It isn't in the pane tab menus, because adding a Python Panel tab, of any kind, to a docked pane has crashed Houdini 22.0.508. It follows the node you select in `/stage`.
   - Each row is one thing in the scene, with a mark per format: a full circle stops the export, a half circle looks different, a ring is handled, a dash is not reported.
   - Click a prim to select it in the scene graph. Click a file to copy its path.
   - The format names above the marks turn formats on and off, and write the node's toggles.
