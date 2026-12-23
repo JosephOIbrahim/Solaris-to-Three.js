@@ -32,10 +32,17 @@ PALETTE: dict[str, str] = {
 }
 
 FORMAT_META: dict[str, dict[str, str]] = {
-    "usd_folder": {"label": "USD Folder", "short": "USD", "ext": ".usda", "subtitle": "Full Solaris stage + /WebSettings"},
-    "gltf": {"label": "glTF", "short": "glTF", "ext": ".glb", "subtitle": "Single binary, PBR + variants + GPU instancing"},
-    "x3d": {"label": "X3D", "short": "X3D", "ext": ".x3d", "subtitle": "X3D 4.0 XML, PhysicalMaterial + Switch"},
-    "usdz": {"label": "USDZ", "short": "USDZ", "ext": ".usdz", "subtitle": "Self-contained archive for Quick Look"},
+    "usd_folder": {"label": "USD Folder", "short": "USD", "ext": ".usda", "subtitle": "The whole stage. Opens in the project's viewer and in any USD app."},
+    "gltf": {"label": "glTF", "short": "glTF", "ext": ".glb", "subtitle": "One file and a finished web page. Opens in any browser."},
+    "x3d": {"label": "X3D", "short": "X3D", "ext": ".x3d", "subtitle": "The open web standard. Opens in X3D viewers."},
+    "usdz": {"label": "USDZ", "short": "USDZ", "ext": ".usdz", "subtitle": "One file for Quick Look on iPhone, iPad and Mac."},
+}
+
+# the verdicts as an artist would say them; the keys are the report's own
+VERDICT_WORDS: dict[str, str] = {
+    "GO": "Nothing changes the look",
+    "GO, WITH NOTES": "Will look different from Karma",
+    "FIX FIRST": "Held back until the red rows are fixed",
 }
 
 VERDICT_RANK: dict[str, int] = {
@@ -268,28 +275,16 @@ def _names(formats: list[str]) -> str:
     return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
 
 
-def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
-    """The answer in a few words, and the one sentence that qualifies it."""
-    if snapshot.error:
-        return "That did not work.", snapshot.error
-    if not snapshot.cards:
-        return ("Not checked yet.", "Check reads the stage and writes nothing.")
+def answer(findings: list[Finding], reports: Iterable) -> tuple[str, str]:
+    """What the checks said, before any export: the panel's headline and the node's own message.
 
-    held = [c.format for c in snapshot.cards if c.verdict == "FIX FIRST"]
-    clear = [c.format for c in snapshot.cards if c.verdict != "FIX FIRST"]
-    blocks = sum(f.severity == "blocks" for f in snapshot.findings)
-    changes = sum(f.severity == "changes" for f in snapshot.findings)
-    wrote = [c for c in snapshot.cards if c.exported_files]
-
-    if wrote:
-        files, size = sum(c.exported_files for c in wrote), format_bytes(sum(c.exported_bytes for c in wrote))
-        failed = [c.format for c in wrote if not c.validated]
-        sub = f"{_count(files, 'file')}, {size}."
-        if failed:
-            sub += f" {_names(failed)} did not pass the check on the written file."
-        if held:
-            sub += f" {_names(held)} {'was' if len(held) == 1 else 'were'} held back: fix {_count(blocks)}."
-        return ("Exported, with a problem." if failed else "Exported."), sub
+    `reports` is anything with a .format and a .verdict, one for each format that was checked.
+    """
+    reports = list(reports)
+    held = [r.format for r in reports if r.verdict == "FIX FIRST"]
+    clear = [r.format for r in reports if r.verdict != "FIX FIRST"]
+    blocks = sum(f.severity == "blocks" for f in findings)
+    changes = sum(f.severity == "changes" for f in findings)
     if blocks:
         if clear:
             sub = (f"{_names(held)} {'is' if len(held) == 1 else 'are'} held back. "
@@ -299,8 +294,31 @@ def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
         return f"Fix {_count(blocks)} first.", sub
     if changes:
         sub = f"{_count(changes)} will look different from Karma"
-        return "Ready to export.", sub + (", depending on the format." if len(snapshot.cards) > 1 else ".")
+        return "Ready to export.", sub + (", depending on the format." if len(reports) > 1 else ".")
     return "Ready to export.", "The checks found nothing that changes the look."
+
+
+def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
+    """The answer in a few words, and the one sentence that qualifies it."""
+    if snapshot.error:
+        return "That did not work.", snapshot.error
+    if not snapshot.cards:
+        return ("Not checked yet.", "Check reads the stage and writes nothing.")
+
+    wrote = [c for c in snapshot.cards if c.exported_files]
+    held = [c.format for c in snapshot.cards if c.verdict == "FIX FIRST"]
+
+    if wrote:
+        files, size = sum(c.exported_files for c in wrote), format_bytes(sum(c.exported_bytes for c in wrote))
+        failed = [c.format for c in wrote if not c.validated]
+        sub = f"{_count(files, 'file')}, {size}."
+        if failed:
+            sub += f" {_names(failed)} did not pass the check on the written file."
+        if held:
+            blocks = sum(f.severity == "blocks" for f in snapshot.findings)
+            sub += f" {_names(held)} {'was' if len(held) == 1 else 'were'} held back: fix {_count(blocks)}."
+        return ("Exported, with a problem." if failed else "Exported."), sub
+    return answer(snapshot.findings, snapshot.cards)
 
 
 def can_export(snapshot: PanelSnapshot) -> bool:
@@ -386,7 +404,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
     QToolButton#Action::menu-indicator {{ image: none; }}
     QMenu {{ background: {p['ground']}; color: {p['text']}; border: 1px solid {p['edge']}; padding: {px(5)} 0; font-size: {px(13)}; }}
-    QMenu::item {{ padding: {px(6)} {px(18)}; }}
+    QMenu::item {{ padding: {px(6)} {px(40)} {px(6)} {px(18)}; }}
     QMenu::item:selected {{ background: {p['bright']}; color: {p['field']}; }}
     QMenu::separator {{ height: 1px; background: {p['line']}; margin: {px(5)} 0; }}
     QWidget#WebExportPanel QLineEdit, QWidget#WebExportPanel QDoubleSpinBox {{

@@ -666,6 +666,24 @@ class HoudiniAdapterAndMetaToolsRegressions(TempCase):
                      mock.patch.object(hou_node.shutil, "which", return_value=None):
                     hou_node.on_preview({"node": n_prev, "webexport_no_browser": True})
                 self.assertIn("was not found", n_prev.evalParm("report"))
+
+                # With a Status line, Preview answers there and leaves the loss report alone
+                n_new = FakeNode({"report": "the loss report", "status": "", "outdir": str(self.tmp)})
+                with mock.patch.object(hou_node, "port_free", return_value=True), \
+                     mock.patch.object(hou_node, "node_and_module_argv", return_value=["nonexistent_node_bin_xyz"]), \
+                     mock.patch.object(hou_node.shutil, "which", return_value=None):
+                    hou_node.on_preview({"node": n_new, "webexport_no_browser": True})
+                self.assertIn("was not found", n_new.evalParm("status"))
+                self.assertEqual(n_new.evalParm("report"), "the loss report")
+
+                # One format held back and one written: the badge still says what to fix, never "Exported."
+                from webexport.report import LossItem, LossReport
+                held = LossReport.from_items("usd_folder", [LossItem("blocks", "missing_file", 1, ["a.png"], "404", "fix")])
+                n_part = FakeNode({"report": "", "status": "", "check_verdict": 0, "check_message": "", "check_enable": 0})
+                hou_node.publish(n_part, [held, LossReport.from_items("gltf", [])], "Export: wrote 2 file(s) to X.")
+                self.assertEqual(n_part.evalParm("check_message"),
+                                 "Fix 1 thing first. USD Folder is held back. glTF can be exported.")
+                self.assertTrue(n_part.evalParm("status").startswith("Export: wrote 2 file(s) to X. Fix 1 thing first."))
             finally:
                 sys.modules.pop("webexport.hou_node", None)
 

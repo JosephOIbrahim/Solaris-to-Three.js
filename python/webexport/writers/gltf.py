@@ -39,7 +39,7 @@ from ..profiles.shared import Ledger, settle
 from ..report import LossReport
 from ..surfaces import IMAGE_TYPES, MapRef, Surface, attr_value, gltf_maps, losses, read_surface, usable_as_is
 from .base import ExportResult
-from .page import write_page
+from .page import page_title, write_page
 
 FORMAT = "gltf"
 COMPONENT = {"float": 5126, "uint": 5125}
@@ -810,7 +810,7 @@ class GltfWriter:
             raise RuntimeError("the .glb failed its own structural validation: " + "; ".join(problems))
         report = settle(self.report, self.ledger, stage, inv, FORMAT, stage_time_code(stage))
         files = [entry, *([self._sky] if self._sky else []),
-                 *write_page(entry, getattr(settings, "title", "") or entry.stem)]
+                 *write_page(entry, page_title(getattr(settings, "title", "")) or entry.stem)]
         return ExportResult(FORMAT, entry, files, sum(f.stat().st_size for f in files), report, ok)
 
     # -- prims -----------------------------------------------------------------------

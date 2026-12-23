@@ -5,20 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{title}}</title>
   <style>
-    :root { color-scheme: dark; --ink: #e8e6e1; --dim: #a5a19a; --line: #34322e; --accent: #e0a458; }
+    :root { color-scheme: dark; --ink: #e8e6e1; --dim: #a5a19a; }
     html, body { margin: 0; height: 100%; background: #0d0d0c; color: var(--ink); overflow: hidden;
       font: 14px/1.45 system-ui, sans-serif; }
     canvas { display: block; touch-action: none; }
-    #hud { position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
-      right: 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; pointer-events: none; }
-    #hud > * { pointer-events: auto; }
-    h1 { font-size: 14px; font-weight: 600; margin: 0; text-shadow: 0 1px 3px #000; }
-    fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+    /* The render is the page. Words are type on the picture, with no boxes. The shade behind them is as big as
+       the words and no bigger, so it grows when the looks wrap, and white type stays readable on a white dome. It falls off from the corner like a vignette, not like a panel. */
+    #hud { position: fixed; display: grid; gap: 4px; pointer-events: none; isolation: isolate; max-width: min(60ch, 80vw);
+      left: max(28px, env(safe-area-inset-left)); bottom: max(20px, env(safe-area-inset-bottom)); }
+    #hud::before { content: ""; position: absolute; z-index: -1; inset: -150% -130% -40px -60px;
+      background: radial-gradient(farthest-side at 0 100%, rgba(10, 10, 9, .8), rgba(10, 10, 9, .77) 48%,
+        rgba(10, 10, 9, .66) 64%, rgba(10, 10, 9, .36) 78%, rgba(10, 10, 9, .1) 91%, transparent); }
+    #hud[hidden] { display: none; }
+    h1 { font-size: clamp(28px, 4.5vw, 60px); font-weight: 600; line-height: 1.05; letter-spacing: -.025em; margin: 0;
+      overflow-wrap: anywhere; text-wrap: balance; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0 22px; }
     legend { position: absolute; clip-path: inset(50%); }
-    button { font: inherit; color: var(--ink); background: rgba(13, 13, 12, .78); border: 1px solid var(--line);
-      border-radius: 8px; padding: 8px 14px; min-height: 40px; cursor: pointer; }
-    button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button { font: inherit; font-size: 16px; color: var(--ink); background: none; border: 0; padding: 0; min-width: 40px;
+      min-height: 44px; text-align: left; cursor: pointer; pointer-events: auto; }
+    button span { padding-bottom: 4px; border-bottom: 2px solid transparent; }
+    button:hover span { border-bottom-color: rgba(232, 230, 225, .5); }
+    button[aria-pressed="true"] { font-weight: 600; }
+    button[aria-pressed="true"] span { border-bottom-color: var(--ink); }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 6px #000; }
+    @media (prefers-contrast: more) { #hud::before { background: #0a0a09; inset: -20px -28px; } }
     #status { position: fixed; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center;
       color: var(--dim); white-space: pre-line; pointer-events: none; }
     #status:empty { display: none; }
@@ -78,7 +88,9 @@
         }
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = option;
+        const word = document.createElement("span");
+        word.textContent = option;
+        button.append(word);
         button.setAttribute("aria-pressed", String(stage.selected.includes(look)));
         button.addEventListener("click", async () => {
           await stage.setLook(look);

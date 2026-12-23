@@ -20,8 +20,8 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 
 ## Main Menu, Custom Shelf and Python Panel (Houdini 22)
 
-- **Main menu (`Web Export`, before Help):** **Add a Web Export Node**, **Open the Panel**, **Check**, **Export**, **Preview**, **Show the Shelf** and **Run Preflight Check...**.
-- **Shelf (`Web Export`):** choose **Show the Shelf** in the menu once and it stays in your shelf set. Five tools: **Web Export** adds the node below the selected or display LOP, **Panel** opens the panel, and **Check**, **Export** and **Preview** do what the panel's buttons do, in the panel.
+- **Main menu (`Web Export`, before Help):** **Add Web Export Node**, **Open the Panel**, **Check**, **Export**, **Preview**, **Show the Shelf** and **Check the Installation...**.
+- **Shelf (`Web Export`):** choose **Show the Shelf** in the menu once and it stays in your shelf set. Five tools: **Add Node** adds the node below the selected or display LOP, **Panel** opens the panel, and **Check**, **Export** and **Preview** do what the panel's buttons do, in the panel.
 - **Python Panel (`Web Export`):** opens as a tab beside the scene graph, or from any pane's `+ -> New Pane Tab Type -> Web Export`. It follows the node you select in `/stage`.
   - Each row is one thing in the scene, with a mark per format: a full circle stops the export, a half circle looks different, a ring is handled, a dash is not reported.
   - Click a prim to select it in the scene graph. Click a file to copy its path.
@@ -34,17 +34,20 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
 01. In `/stage`, press Tab and choose **Web Export** under **File IO/Export**.
 02. Wire the last stage of the network into its one input. The asset requires one input, so an unwired node shows an error.
 03. Set **Output Folder**. The default is `$HIP/web_export`.
-04. **Formats** has four live toggles: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, lights and shader inputs the format has no slot for, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
+04. Four toggles choose the formats: **USD Folder**, **glTF**, **X3D** and **USDZ**, all on by default. Export writes the folder and the three files beside it, and each format's report says what it cannot carry: subdivision as a cage, lights and shader inputs the format has no slot for, a duplicated copy of the geometry per look in X3D, and Quick Look's limited reading of MaterialX and lights in USDZ.
 
-| Setting | Effect in the viewer |
+**Status**, under the three buttons, has the answer and the time it was given. **Page Settings** and **Full Report** start closed.
+
+| Page Settings | Effect on the page |
 |---|---|
-| **Title** | The page title. Blank uses the stage file name. |
+| **Title** | The page title. Blank uses the stage file name, without its extension on the three.js page. |
 | **Camera** | A camera prim path. Blank uses the stage's first camera. |
-| **HUD Variant Sets** | Spaces or commas separate set names. Blank gives every set buttons. |
-| **Show Proxy** | Starts with proxy prims visible. |
 | **Background Blur** | Blur of the environment background, default 0.35. |
-| **Exposure Offset** | Exposure change in stops, default 0.0. |
-| **Show HUD** | Shows the variant and camera HUD, on by default. |
+| **Exposure** | Exposure change in stops, default 0.0. |
+| **Show Title and Look Buttons** | On by default. Off leaves the picture alone. |
+| **Only These Variant Sets** | Off: every variant set gets look buttons. On: only the sets in **Look Buttons For**. |
+| **Look Buttons For** | Variant set names, with spaces or commas between. |
+| **Show Proxy Geometry** | Starts the USD viewer with proxy prims visible. |
 
 The seven settings travel as `/WebSettings` attributes in the export, so the viewer reads them from the stage.
 

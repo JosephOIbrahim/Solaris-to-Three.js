@@ -9,7 +9,7 @@
       <insertBefore>help_menu</insertBefore>
 
       <scriptItem id="webexport.add_node">
-        <label>Add a Web Export Node</label>
+        <label>Add Web Export Node</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.add_web_export_node(kwargs)]]></scriptCode>
       </scriptItem>
@@ -49,7 +49,7 @@ webexport_shelf.show_shelf(kwargs)]]></scriptCode>
       </scriptItem>
 
       <scriptItem id="webexport.preflight">
-        <label>Run Preflight Check...</label>
+        <label>Check the Installation...</label>
         <scriptCode><![CDATA[import webexport_shelf
 webexport_shelf.run_preflight(kwargs)]]></scriptCode>
       </scriptItem>

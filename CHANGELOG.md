@@ -23,6 +23,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Changed
 
 - **Preview** opens the three.js page when glTF is ticked and USD Folder is not.
+- **The node's parameters, in the order you need them.** Check, Export and Preview come first, then a Status line with the answer, the formats and the folder. Page Settings and Full Report start closed. No parameter was renamed, so scenes and scripts keep working. The asset must be rebuilt with `scripts/build_hda.py`.
+- The node's error and warning say what the panel says ("Fix 6 things first. Every format is held back."), not `usd_folder: FIX FIRST`. Preview answers in Status and leaves the report alone.
+- **The exported page sets its title and looks as type on the picture**, with no boxes. The look on screen is underlined. A page with no title of its own shows the stage's name without `.usda`.
+- One name for each action in the menu, shelf and panel. **Run Preflight Check...** is now **Check the Installation...**, and the shelf's first tool is **Add Node**.
+- `docs/design-principles.md` has the six rules behind these, each with a test.
 - The TAB menu in `/stage` has one Web Export entry, from the node itself. The shelf file used to add five more to the same submenu, among them a second "Web Export".
 - `@needle-tools/usd` is an optional dependency. `npm ci --omit=optional` installs without any PolyForm Noncommercial package; the Hydra route then does not load.
 - The glTF report counts rect and disk lights and the dome as carried by the page, and says what still differs: no shadow from an area light, one dome, `.hdr`, `.exr`, `.png` or `.jpg` skies only.

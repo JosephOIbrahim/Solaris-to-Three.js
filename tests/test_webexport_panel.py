@@ -115,6 +115,7 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(self.panel.btn_export.isEnabled())
         self.assertEqual(node.parm("check_verdict").eval(), 2)
         self.assertIn("LOSS REPORT", node.parm("report").eval())
+        self.assertEqual(node.parm("check_message").eval(), "Fix 6 things first. Every format is held back.")
         self.assertFalse(self.out.exists())
 
     def test_a_prim_row_selects_in_the_network_and_a_file_row_copies(self):

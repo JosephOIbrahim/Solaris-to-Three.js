@@ -51,6 +51,7 @@ def read(node):
         "report": report,
         "verdict_code": node.parm("check_verdict").eval() if node.parm("check_verdict") else None,
         "message": node.parm("check_message").evalAsString() if node.parm("check_message") else "",
+        "status": node.parm("status").evalAsString() if node.parm("status") else "",
         "warnings": list(node.warnings()),
         "errors": list(node.errors()),
     }
@@ -70,6 +71,14 @@ def main(argv=None):
         parent = net()
         inst, definition = build_chain(parent, a.hda)
         inst.parm("outdir").set(out_dir)
+
+        # the answer comes before the settings, and what can wait starts closed
+        shown = [t.name() for t in definition.parmTemplateGroup().entries() if not t.isHidden()]
+        layout = ["check", "export", "preview", "status_line", "sep_answer", "fmt_usd", "fmt_gltf", "fmt_x3d",
+                  "fmt_usdz", "outdir", "websettings", "report_folder"]
+        if [n for n in shown if n in layout] != layout or not set(shown) <= set(layout):
+            print(f"LAYOUT is {shown}, expected {layout}", file=sys.stderr)
+            return 10
 
         result = {"houdini": hou.applicationVersionString(), "hda": a.hda, "out_dir": out_dir,
                   "definition": {"type": definition.nodeTypeName(),

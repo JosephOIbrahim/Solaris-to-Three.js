@@ -10,11 +10,14 @@ the node's own parameters, so the report is data first and text second (principl
     on_preview(kwargs)  Preview: start the repo's server on a free port and open it.
 
 The in-chain badge reads three hidden parameters this module writes: `check_verdict`
-(0 GO, 1 GO WITH NOTES, 2 FIX FIRST), `check_message` (the headline) and `check_enable`.
+(0 GO, 1 GO WITH NOTES, 2 FIX FIRST), `check_message` (what the checks found, in the
+panel's words) and `check_enable`. `status` is the line the artist reads. A button writes it;
+the cook never does, because a node that sets its own parameter while cooking cooks again.
 """
 from __future__ import annotations
 
 import contextlib
+from datetime import datetime
 import os
 from pathlib import Path
 import shutil
@@ -83,6 +86,12 @@ def _no_undo():
     return undos.disabler() if undos is not None else contextlib.nullcontext()
 
 
+def _say(node, text):
+    """Answer in the node's Status line, and leave the report alone. An asset built before it had a
+    Status line answers in the report, as it used to."""
+    _put(node, "status" if node.parm("status") else "report", text)
+
+
 def publish(node, reports, headline=""):
     """Write the report text and the hidden verdict the badge reads."""
     with _no_undo():
@@ -90,14 +99,20 @@ def publish(node, reports, headline=""):
 
 
 def _publish(node, reports, headline):
+    from .findings import group
+    from .panel.model import answer
     text = "\n\n".join(r.render_text() for r in reports) if reports else "No stage to report on."
     if headline:
         text = headline + "\n\n" + text
     _put(node, "report", text)
     worst = max((VERDICT_CODE.get(r.verdict, 0) for r in reports), default=0)
     _put(node, "check_verdict", worst)
-    _put(node, "check_message", next((f"{r.format}: {r.verdict}" for r in reports
-                                      if VERDICT_CODE.get(r.verdict, 0) == worst), ""))
+    # The badge fails the cook with this message, so it says what the checks found and never that an
+    # export went well: some formats can be written while another is held back.
+    message = " ".join(answer(group(reports), reports)) if reports else ""
+    _put(node, "check_message", message)
+    now = datetime.now().strftime("%H:%M")  # the stage can change after this, and Status does not follow it
+    _put(node, "status", f"{headline} {message} ({now})".strip() if reports else headline or text)
     _put(node, "check_enable", 1 if worst else 0)
 
 
@@ -137,6 +152,8 @@ def _publish_error(node, action: str, exc: Exception):
         _put(node, "check_verdict", VERDICT_CODE["FIX FIRST"])
         _put(node, "check_message", msg)
         _put(node, "check_enable", 1)
+        if node.parm("status"):
+            _put(node, "status", f"{action} did not work: {exc}")
     _refresh_badge(node)
 
 
@@ -253,19 +270,19 @@ def on_preview(kwargs):
         if page:
             if not no_browser:
                 webbrowser.open(page)
-            _put(node, "report", f"Preview: {page} shows {_out_dir(node)}.")
+            _say(node, f"Preview: {page} shows {_out_dir(node)}.")
             return
     if not port_free(PORT):
         if not no_browser:
             webbrowser.open(url)
-        _put(node, "report", f"Preview: {url} is already being served.")
+        _say(node, f"Preview: {url} is already being served.")
         return
     if not os.path.exists(server):
-        _put(node, "report", f"Preview: no server at {server}. Set WEBEXPORT_ROOT to the repo.")
+        _say(node, f"Preview: no server at {server}. Set WEBEXPORT_ROOT to the repo.")
         return
     argv = node_and_module_argv()
     if not (shutil.which(argv[0]) or os.path.exists(argv[0])):
-        _put(node, "report", f"Preview: Node.js ({argv[0]}) was not found. Install Node.js 22+ or add it to PATH.")
+        _say(node, f"Preview: Node.js ({argv[0]}) was not found. Install Node.js 22+ or add it to PATH.")
         return
     env = dict(os.environ, PORT=str(PORT))  # serve.mjs reads PORT; WEBEXPORT_PORT only picks it here
     popen_kwargs = dict(
@@ -281,7 +298,7 @@ def on_preview(kwargs):
     subprocess.Popen([argv[0], server], **popen_kwargs)
     if not no_browser:
         webbrowser.open(url)
-    _put(node, "report", f"Preview: started {server} on {url}.")
+    _say(node, f"Preview: started {server} on {url}.")
 
 
 def node_and_module_argv():

@@ -29,6 +29,7 @@ from .model import (
     PALETTE,
     PanelSnapshot,
     build_snapshot,
+    VERDICT_WORDS,
     build_stylesheet,
     can_export,
     format_copy_json,
@@ -189,7 +190,7 @@ class WebExportPanel(QtWidgets.QWidget):
         self.facts_label = _label("", "Quiet", wrap=True)
         self.head_label = _label("", "Head", wrap=True)
         self.sub_label = _label("", "Sub", wrap=True)
-        self.add_button = _button("Add a Web Export node", "Action", self.add_web_export_node,
+        self.add_button = _button("Add Web Export Node", "Action", self.add_web_export_node,
                                   "Adds the node below this one, with its settings saved in the scene.")
         root.addWidget(self.node_label)
         root.addWidget(self.facts_label)
@@ -248,9 +249,6 @@ class WebExportPanel(QtWidgets.QWidget):
         self.ws_showhud.setChecked(True)
         self.ws_bgblur = self._spin(0.0, 1.0, 0.05, 0.35)
         self.ws_exposure = self._spin(-5.0, 5.0, 0.25, 0.0, " stops")
-        self.cb_jev = QtWidgets.QCheckBox("Ask Jev about unknown shader nodes")
-        self.cb_jev.setChecked(True)
-        self.cb_jev.setToolTip("Sends the node names to TypeSafe Jev. Does nothing unless TYPESAFE_API_KEY is set.")
 
         # parm name -> (read, write, changed signal)
         self._parm_widgets = {
@@ -277,7 +275,7 @@ class WebExportPanel(QtWidgets.QWidget):
         form.addRow(_label("Exposure"), self.ws_exposure)
         form.addRow(_label("Background blur"), self.ws_bgblur)
         form.addRow(_label("Look buttons for"), self.ws_hudvs)
-        for check in (self.ws_hudvs_limit, self.ws_showhud, self.ws_showproxy, self.cb_jev):
+        for check in (self.ws_hudvs_limit, self.ws_showhud, self.ws_showproxy):
             form.addRow("", check)
         return box
 
@@ -319,6 +317,12 @@ class WebExportPanel(QtWidgets.QWidget):
                 menu.addSeparator()
             else:
                 menu.addAction(text).triggered.connect(lambda _checked=False, slot=slot: slot())
+        menu.addSeparator()
+        self.cb_jev = menu.addAction("Ask Jev about unknown shader nodes")  # part of Check, not of the page
+        self.cb_jev.setCheckable(True)
+        self.cb_jev.setChecked(True)
+        self.cb_jev.setToolTip("Sends the node names to TypeSafe Jev. Does nothing unless TYPESAFE_API_KEY is set.")
+        menu.setToolTipsVisible(True)
         self.btn_more.setMenu(menu)
 
         folder, buttons = QtWidgets.QHBoxLayout(), QtWidgets.QHBoxLayout()
@@ -642,7 +646,7 @@ class WebExportPanel(QtWidgets.QWidget):
             meta, card = FORMAT_META[fmt], cards.get(fmt)
             lines = [f"{meta['label']} ({meta['ext']}): {meta['subtitle']}"]
             if card is not None:
-                lines += [card.verdict, card.export_badge()]
+                lines += [VERDICT_WORDS.get(card.verdict, card.verdict) + ".", card.export_badge().capitalize() + "."]
             button.setToolTip("\n".join(lines + ["Click to turn this format on or off."]))
 
         self._draw_rows()

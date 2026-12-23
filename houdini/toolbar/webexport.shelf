@@ -14,7 +14,7 @@
     <memberTool name="webexport_preview"/>
   </toolshelf>
 
-  <tool name="webexport_add_node" label="Web Export" icon="webexport">
+  <tool name="webexport_add_node" label="Add Node" icon="webexport">
     <helpText><![CDATA[Adds a Web Export node below the selected node, or below the one with the display flag.]]></helpText>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.add_web_export_node(kwargs)]]></script>

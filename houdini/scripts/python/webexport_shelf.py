@@ -272,14 +272,14 @@ def run_preflight(kwargs: dict[str, Any] | None = None):
                if report["ok"] else getattr(hou.severityType, "Warning", None))
         try:
             ui.displayMessage(
-                "Web Export Preflight Check: " + ("READY" if report["ok"] else "NEEDS ATTENTION"),
+                "Web Export is installed and ready." if report["ok"] else "Web Export needs attention.",
                 details=summary,
                 details_expanded=True,
                 severity=sev,
-                title="Web Export — Houdini 22 Preflight",
+                title="Web Export: Installation",
             )
         except TypeError:
-            ui.displayMessage(summary, title="Web Export — Houdini 22 Preflight")
+            ui.displayMessage(summary, title="Web Export: Installation")
     else:
         print(summary)
     return report
