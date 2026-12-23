@@ -72,6 +72,7 @@ TITLES = {
     "geometry_variant": "Variant changes geometry",
     "material_variant": "Look variants",
     "second_look_set": "Second set of looks",
+    "one_frame": "Moves in Houdini, one frame here",
     "animated_attribute": "Animation other than transforms",
     "orthographic_camera": "Orthographic camera",
     "shear": "Sheared transform",

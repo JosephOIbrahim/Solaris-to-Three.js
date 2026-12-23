@@ -19,11 +19,11 @@ translation, and the writer's structural validation catches its own mistakes.
 """
 from __future__ import annotations
 
-from ..inventory import Inventory, animated_attributes, one_frame_only, xform_animated
+from ..inventory import Inventory, animated_attributes, xform_animated
 from ..lights import AREA, DOMES, PUNCTUAL, read_light, sky_image
 from ..meshes import stage_time_code
 from ..report import LossItem
-from .shared import stage_items
+from .shared import one_frame_items, stage_items
 
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
 
@@ -100,12 +100,7 @@ class GltfProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
-        frozen = one_frame_only(self.stage) if self.stage is not None else []
-        if frozen:
-            items.append(_item("changes", "one_frame", frozen,
-                               "one frame only, the one Houdini is on",
-                               "to keep the motion, add a Cache LOP set to Always Cache All Frames above Web Export"))
-        return items
+        return items + (one_frame_items(self.stage) if self.stage is not None else [])
 
     def _lights(self) -> list[LossItem]:
         """Punctual lights are glTF's own. Area lights and the dome travel as extras, and only the

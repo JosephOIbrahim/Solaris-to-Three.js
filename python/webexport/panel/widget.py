@@ -46,9 +46,10 @@ SEVERITY_WORDS = {"blocks": "stops the export", "changes": "looks different", "n
 MARK_COLUMN = 46
 WINDOW = (620, 820)  # the panel's own window
 MEASURE = 760  # the widest a row gets: past this the eye loses the line between a name and its marks
-# Off until it has been tried in Houdini: a web view shares the GPU driver with the viewport and Karma,
-# and a crash there takes an unsaved scene with it. "More" has the trial. Set True once it has held up.
-PREVIEW_INSIDE = False
+# What the panel says when it needs something first: the ask, then why.
+PICK_A_NODE = ("Pick a node in /stage.", "The panel follows the node you select.")
+CONNECT_INPUT = ("Connect the node's input.", "Web Export checks and exports what comes into it.")
+PICK_A_FORMAT = ("Turn on a format.", "Click USD, glTF, X3D or USDZ above the list.")
 _LIVE_PANELS: "weakref.WeakSet[WebExportPanel]" = weakref.WeakSet()
 
 
@@ -166,7 +167,6 @@ class WebExportPanel(QtWidgets.QWidget):
         self._snapshot = PanelSnapshot()
         self._open = {"changes": False, "note": False}
         self._syncing_parms = False
-        self._web = None  # the browser view, made on the first preview
         self.format_buttons: dict[str, QtWidgets.QPushButton] = {}
 
         self._build_ui()
@@ -327,8 +327,6 @@ class WebExportPanel(QtWidgets.QWidget):
         for text, slot in (
             ("Use the selected node", lambda: self.use_selected_node(auto_check=True)),
             ("Open the output folder", self._open_outdir),
-            ("Preview in a browser" if PREVIEW_INSIDE else "Preview inside this panel (trial)",
-             lambda: self.run_preview(embed=not PREVIEW_INSIDE)),
             (None, None),
             ("Copy the full report", lambda: self._copy(format_copy_text(self._snapshot), "the report")),
             ("Copy the report as JSON", lambda: self._copy(format_copy_json(self._snapshot), "the JSON")),
@@ -390,7 +388,6 @@ class WebExportPanel(QtWidgets.QWidget):
         self._node = None
         self._pane_tab = None
         self._watch_hip(False)
-        self._close_web()
 
     def on_node_path_changed(self, node) -> None:
         self._refresh_from_node()
@@ -408,7 +405,6 @@ class WebExportPanel(QtWidgets.QWidget):
         if _is_web_export_node(node):
             self._load_from_node_parms(node)
         if moved:
-            self.show_report()
             self.render_snapshot(PanelSnapshot())
         if auto_check and node is not None:
             self.run_check()
@@ -426,7 +422,7 @@ class WebExportPanel(QtWidgets.QWidget):
         if target is not None:
             self.set_target_node(target, auto_check=auto_check)
         elif auto_check:
-            self._set_status("Select a node in /stage first.")
+            self.render_snapshot(build_snapshot(ask=PICK_A_NODE))
 
     def _refresh_from_node(self) -> None:
         """Drop a node that was deleted, and take what was edited on the node since it was read."""
@@ -439,7 +435,6 @@ class WebExportPanel(QtWidgets.QWidget):
     def _on_hip_event(self, event) -> None:
         if str(event).endswith("AfterClear"):  # a new or another scene: nothing here is about it
             self._node = None
-            self.show_report()
             self.render_snapshot(PanelSnapshot())
 
     def _watch_hip(self, on: bool) -> None:
@@ -539,19 +534,16 @@ class WebExportPanel(QtWidgets.QWidget):
         self._run("Export")
 
     def _run(self, action: str) -> None:
-        self.show_report()
         self._refresh_from_node()
         node, ours = self._node, _is_web_export_node(self._node)
         path = node.path() if node is not None else ""
         formats = self._selected_formats()
-        problem = "Choose at least one format." if not formats else ""
         try:
             with _busy():
                 stage = self._active_stage() if formats else None
                 if stage is None:
-                    problem = problem or ("Connect something to the node's input." if ours
-                                          else "Select a node in /stage first.")
-                    self.render_snapshot(build_snapshot(node_path=path, error=problem))
+                    ask = PICK_A_FORMAT if not formats else CONNECT_INPUT if ours else PICK_A_NODE
+                    self.render_snapshot(build_snapshot(node_path=path, ask=ask))
                     return
                 results, line = None, ""
                 if action == "Check":
@@ -580,19 +572,19 @@ class WebExportPanel(QtWidgets.QWidget):
                 hou_node._publish_error(node, action, exc)
             self.render_snapshot(build_snapshot(node_path=path, error=f"{action}: {exc}"))
 
-    def run_preview(self, embed: bool = PREVIEW_INSIDE) -> None:
-        """The exported page, in a browser or here in the panel. It says when the page was written."""
+    def run_preview(self) -> None:
+        """The exported page, in the browser. It says when the page was written.
+
+        Not in the panel: Qt's web view hung Houdini 22.0.508 the one time it was tried.
+        """
         self._refresh_from_node()
         out_dir = self._resolved_outdir()
         url = preview.page_url(out_dir)
         if url:
             written = datetime.fromtimestamp(preview.find_page(out_dir).stat().st_mtime)
             when = f"Exported {written:%d %b at %H:%M}"  # after a blocked export, this is the one before it
-            if embed and self._show_web(url, when):
-                self._set_status(when)
-            else:
-                self._open_browser(url)
-                self._set_status(f"Opened in your browser. {when}.")
+            self._open_browser(url)
+            self._set_status(f"Opened in your browser. {when}.")
             return
         if _is_web_export_node(self._node) and os.path.isdir(out_dir) and os.listdir(out_dir):
             from .. import hou_node  # no glTF page here: the USD folder has its own viewer
@@ -606,45 +598,6 @@ class WebExportPanel(QtWidgets.QWidget):
         if os.environ.get("WEBEXPORT_NO_BROWSER") != "1":
             webbrowser.open(url)
 
-    def _show_web(self, url: str, when: str) -> bool:
-        if self._web is None:
-            try:
-                from PySide6.QtWebEngineWidgets import QWebEngineView
-                self._web = QWebEngineView()
-            except Exception:  # not shipped, or it refuses to start in this session
-                return False
-            self.preview_page = QtWidgets.QWidget()
-            self.preview_page.setObjectName("Body")
-            col = QtWidgets.QVBoxLayout(self.preview_page)
-            col.setContentsMargins(0, 0, 0, 0)
-            col.setSpacing(0)
-            bar = QtWidgets.QHBoxLayout()
-            bar.setContentsMargins(*[self._px(n) for n in (12, 8, 12, 8)])
-            bar.addWidget(_button("Back to the report", "Action", self.show_report))
-            self.preview_label = _label("", "Quiet")
-            bar.addSpacing(self._px(12))
-            bar.addWidget(self.preview_label, 1)
-            bar.addWidget(_button("Open in a browser", "Action", lambda: self._open_browser(self._web.url().toString())))
-            col.addLayout(bar)
-            col.addWidget(self._web, 1)
-            self.pages.addWidget(self.preview_page)
-        self.preview_label.setText(when)
-        self._web.setUrl(QtCore.QUrl(url))
-        self.pages.setCurrentWidget(self.preview_page)
-        return True
-
-    def show_report(self) -> None:
-        """Back to the list. The page is unloaded, so it stops drawing and gives the GPU back to Karma."""
-        self.pages.setCurrentWidget(self.report_page)
-        if self._web is not None:
-            self._web.setUrl(QtCore.QUrl("about:blank"))
-
-    def _close_web(self) -> None:
-        if self._web is not None:
-            self.pages.setCurrentWidget(self.report_page)
-            self._web = None
-            self.preview_page.deleteLater()
-
     # ---- drawing the answer -------------------------------------------------------
 
     def render_snapshot(self, snapshot: PanelSnapshot) -> None:
@@ -655,8 +608,8 @@ class WebExportPanel(QtWidgets.QWidget):
         self.node_label.setToolTip(path)
         self.facts_label.setText(snapshot.stage_summary.one_line() if snapshot.stage_summary else "")
         self.facts_label.setVisible(snapshot.stage_summary is not None)
-        if not path and not snapshot.error and not snapshot.cards:
-            head, sub = "Pick a node in /stage.", "The panel follows the node you select."
+        if not path and not snapshot.error and not snapshot.cards and not snapshot.ask:
+            head, sub = PICK_A_NODE
         else:
             head, sub = headline(snapshot)
         self.head_label.setText(head)

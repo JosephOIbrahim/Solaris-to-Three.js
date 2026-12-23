@@ -203,7 +203,7 @@ class PanelTests(unittest.TestCase):
             self.panel.set_target_node(node, auto_check=True)
             lose(node)
             self.panel.run_check()
-            self.assertEqual((self.panel.sub_label.text(), self.names()), ("Select a node in /stage first.", []))
+            self.assertEqual((self.panel.head_label.text(), self.names()), ("Pick a node in /stage.", []))
 
     def test_another_node_never_shows_the_last_nodes_answer(self):
         self.panel.set_target_node(self.export_node(DIRTY), auto_check=True)
@@ -218,11 +218,11 @@ class PanelTests(unittest.TestCase):
         node = self.export_node()
         node._source = None
         self.panel.set_target_node(node, auto_check=True)
-        self.assertEqual(self.panel.sub_label.text(), "Connect something to the node's input.")
+        self.assertEqual(self.panel.head_label.text(), "Connect the node's input.")
         for button in self.panel.format_buttons.values():
             button.setChecked(False)
         self.panel.run_export()
-        self.assertEqual(self.panel.sub_label.text(), "Choose at least one format.")
+        self.assertEqual(self.panel.head_label.text(), "Turn on a format.")
 
     def test_export_then_preview_from_a_folder_outside_the_repo(self):
         self.panel.set_target_node(self.export_node())
@@ -231,14 +231,10 @@ class PanelTests(unittest.TestCase):
         self.panel.run_export()
         self.assertEqual(self.panel.head_label.text(), "Exported.")
         self.assertTrue(list(self.out.glob("*.glb")))
-        with mock.patch.object(self.panel, "_show_web", return_value=True) as show:
-            self.panel.run_preview(embed=True)
-        self.assertRegex(show.call_args[0][0], r"^http://127\.0\.0\.1:\d+/\w+\.html$")
-        with mock.patch.object(self.panel, "_show_web", return_value=False), \
-             mock.patch.object(self.panel, "_open_browser") as browser:  # no web view in this Qt
-            self.panel.run_preview(embed=True)
+        with mock.patch.object(self.panel, "_open_browser") as browser:
             self.panel.run_preview()
-        self.assertEqual(browser.call_count, 2)
+        self.assertRegex(browser.call_args[0][0], r"^http://127\.0\.0\.1:\d+/\w+\.html$")
+        self.assertFalse([a.text() for a in self.panel.btn_more.menu().actions() if "review" in a.text()])
         self.assertRegex(self.panel.status_label.text(), r"Exported \d\d \w+ at \d\d:\d\d")
 
     def test_a_failure_is_shown_and_reaches_the_node(self):

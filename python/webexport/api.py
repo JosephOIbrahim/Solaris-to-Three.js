@@ -94,10 +94,27 @@ def _materialized(stage: Usd.Stage) -> Iterator[Usd.Stage]:
         live = Usd.Stage.Open(str(staged))
         if live.GetPrimAtPath(HOUDINI_LAYER_INFO):
             live.RemovePrim(HOUDINI_LAYER_INFO)
-            live.GetRootLayer().Save()
+        _state_range(live)
+        live.GetRootLayer().Save()
         yield live
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _state_range(stage: Usd.Stage) -> None:
+    """Write the first and last sampled frame as the stage's range, when it states none.
+
+    Solaris states none, and a USD player given no range holds the first frame, samples or not.
+    """
+    if stage.HasAuthoredTimeCodeRange():
+        return
+    sampled = [times for prim in Usd.PrimRange.Stage(stage, Usd.TraverseInstanceProxies())
+               for times in (attr.GetTimeSamples() for attr in prim.GetAuthoredAttributes()) if times]
+    if sampled:
+        start, end = min(t[0] for t in sampled), max(t[-1] for t in sampled)
+        if end > start:
+            stage.SetStartTimeCode(start)
+            stage.SetEndTimeCode(end)
 
 
 def _with_items(report: LossReport, items: list[LossItem]) -> LossReport:

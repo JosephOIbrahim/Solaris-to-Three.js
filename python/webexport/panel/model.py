@@ -136,6 +136,7 @@ class PanelSnapshot:
     reports: list[LossReport] = field(default_factory=list)
     headline: str = ""
     error: str = ""
+    ask: tuple[str, str] | tuple[()] = ()  # what the artist has to do before anything can run
     preview_url: str | None = None
     updated_at: str = ""
 
@@ -215,6 +216,7 @@ def build_snapshot(
     results: Iterable[Any] | None = None,
     headline: str = "",
     error: str = "",
+    ask: tuple[str, str] | tuple[()] = (),
 ) -> PanelSnapshot:
     """Construct a full PanelSnapshot from core webexport outputs."""
     reports_list = list(reports)
@@ -232,6 +234,7 @@ def build_snapshot(
         reports=reports_list,
         headline=headline,
         error=error,
+        ask=ask,
         preview_url=preview,
         updated_at=datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
     )
@@ -302,6 +305,8 @@ def headline(snapshot: PanelSnapshot) -> tuple[str, str]:
     """The answer in a few words, and the one sentence that qualifies it."""
     if snapshot.error:
         return "That did not work.", snapshot.error
+    if snapshot.ask:
+        return snapshot.ask
     if not snapshot.cards:
         return ("Not checked yet.", "Check reads the stage and writes nothing.")
 
