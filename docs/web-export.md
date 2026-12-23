@@ -26,7 +26,7 @@ Run these from the checkout you will keep, not from a worktree; the installed pa
   - Each row is one thing in the scene, with a mark per format: a full circle stops the export, a half circle looks different, a ring is handled, a dash is not reported.
   - Click a prim to select it in the scene graph. Click a file to copy its path.
   - The format names above the marks turn formats on and off, and write the node's toggles.
-  - **Preview** shows the page the glTF export wrote, inside the panel, from any output folder and without Node.js. If this Houdini has no Qt web view, or `WEBEXPORT_NO_EMBED=1` is set, it opens your browser. With no glTF export it opens the USD viewer in a browser, as the node does.
+  - **Preview** opens the page the glTF export wrote, from any output folder and without Node.js. **More > Preview inside this panel (trial)** shows it in the panel instead. Save your scene before the first try: the web view shares the graphics driver with the viewport and Karma. With no glTF export it opens the USD viewer in a browser, as the node does.
   - **More** has the full text report and the JSON, to copy.
 
 ## Add the node

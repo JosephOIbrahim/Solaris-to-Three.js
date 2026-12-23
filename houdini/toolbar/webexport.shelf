@@ -65,7 +65,7 @@ webexport_shelf.export_stage(kwargs)]]></script>
   </tool>
 
   <tool name="webexport_preview" label="Preview" icon="webexport_tool_preview">
-    <helpText><![CDATA[Shows the exported page in the Web Export panel.]]></helpText>
+    <helpText><![CDATA[Opens the last exported page.]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>

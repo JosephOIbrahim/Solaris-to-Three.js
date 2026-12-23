@@ -1,4 +1,4 @@
-"""The Web Export Python Panel for Houdini 22 Solaris: check, fix, export and preview in one pane.
+"""The Web Export Python Panel for Houdini 22 Solaris: check, fix, export and preview.
 
 Copyright (c) 2026 Joseph O. Ibrahim. MIT.
 
@@ -43,6 +43,9 @@ HDA_TYPE = "mythandlogic::web_export::1.0"
 FORMAT_PARMS = {"usd_folder": "fmt_usd", "gltf": "fmt_gltf", "x3d": "fmt_x3d", "usdz": "fmt_usdz"}
 SEVERITY_WORDS = {"blocks": "stops the export", "changes": "looks different", "note": "handled"}
 MARK_COLUMN = 46
+# Off until it has been tried in Houdini: a web view shares the GPU driver with the viewport and Karma,
+# and a crash there takes an unsaved scene with it. "More" has the trial. Set True once it has held up.
+PREVIEW_INSIDE = False
 _LIVE_PANELS: "weakref.WeakSet[WebExportPanel]" = weakref.WeakSet()
 
 
@@ -162,6 +165,7 @@ class WebExportPanel(QtWidgets.QWidget):
         _LIVE_PANELS.add(self)
         self.render_snapshot(PanelSnapshot())
         self.use_selected_node(auto_check=False)
+        self._watch_hip(True)
 
     def _px(self, n: float) -> int:
         return round(n * self._scale)
@@ -228,7 +232,7 @@ class WebExportPanel(QtWidgets.QWidget):
             button.setChecked(True)
             button.setAccessibleName(f"Export {FORMAT_META[fmt]['label']}")
             button.setFixedWidth(self._px(MARK_COLUMN))
-            button.toggled.connect(self._on_formats_changed)
+            button.toggled.connect(lambda on, fmt=fmt: self._on_format_changed(fmt, on))
             self.format_buttons[fmt] = button
             row.addWidget(button)
         return row
@@ -259,8 +263,8 @@ class WebExportPanel(QtWidgets.QWidget):
             "web_bgblur": (self.ws_bgblur.value, self.ws_bgblur.setValue, self.ws_bgblur.valueChanged),
             "web_exposure": (self.ws_exposure.value, self.ws_exposure.setValue, self.ws_exposure.valueChanged),
         }
-        for _read, _write, changed in self._parm_widgets.values():
-            changed.connect(self._push_to_node_parms)
+        for name, (read, _write, changed) in self._parm_widgets.items():
+            changed.connect(lambda *_args, name=name, read=read: self._push(name, read()))
 
         box = QtWidgets.QWidget()
         box.setVisible(False)
@@ -283,6 +287,7 @@ class WebExportPanel(QtWidgets.QWidget):
         spin.setRange(low, high)
         spin.setSingleStep(step)
         spin.setValue(value)
+        spin.setKeyboardTracking(False)  # one change when typing ends, not one per key
         spin.setSuffix(suffix)
         return spin
 
@@ -290,11 +295,11 @@ class WebExportPanel(QtWidgets.QWidget):
         self.outdir_edit = QtWidgets.QLineEdit("$HIP/web_export")
         self.outdir_edit.setAccessibleName("Output folder")
         self.outdir_edit.setToolTip("Output folder")
-        self.outdir_edit.editingFinished.connect(self._push_to_node_parms)
+        self.outdir_edit.editingFinished.connect(self._push_outdir)
         self.btn_browse = _button("Folder…", "Action", self._browse_outdir, "Choose the output folder")
-        self.btn_check = _button("Check", "Action", self.run_check, "Reads the stage and reports. Writes nothing.")
+        self.btn_check = _button("Check", "Action", self.run_check, "Reads the stage and reports. Writes no files.")
         self.btn_export = _button("Export", "Action", self.run_export, "Writes every format that nothing stops.")
-        self.btn_preview = _button("Preview", "Action", self.run_preview, "Shows the last export here in the panel.")
+        self.btn_preview = _button("Preview", "Action", self.run_preview, "Shows the last exported page.")
 
         self.btn_more = QtWidgets.QToolButton()
         self.btn_more.setObjectName("Action")
@@ -304,7 +309,8 @@ class WebExportPanel(QtWidgets.QWidget):
         for text, slot in (
             ("Use the selected node", lambda: self.use_selected_node(auto_check=True)),
             ("Open the output folder", self._open_outdir),
-            ("Preview in a browser", lambda: self.run_preview(embed=False)),
+            ("Preview in a browser" if PREVIEW_INSIDE else "Preview inside this panel (trial)",
+             lambda: self.run_preview(embed=not PREVIEW_INSIDE)),
             (None, None),
             ("Copy the full report", lambda: self._copy(format_copy_text(self._snapshot), "the report")),
             ("Copy the report as JSON", lambda: self._copy(format_copy_json(self._snapshot), "the JSON")),
@@ -358,9 +364,11 @@ class WebExportPanel(QtWidgets.QWidget):
     def on_destroy(self) -> None:
         self._node = None
         self._pane_tab = None
+        self._watch_hip(False)
         self._close_web()
 
     def on_node_path_changed(self, node) -> None:
+        self._refresh_from_node()
         if _is_lop_node(node) and node != self._node:
             self.set_target_node(node, auto_check=False)
 
@@ -369,6 +377,7 @@ class WebExportPanel(QtWidgets.QWidget):
     def set_target_node(self, node, auto_check: bool = False) -> None:
         """Follow a LOP. Another node's answer is never left on screen."""
         node = node if _is_lop_node(node) else None
+        self._refresh_from_node()
         moved = node != self._node
         self._node = node
         if _is_web_export_node(node):
@@ -394,6 +403,27 @@ class WebExportPanel(QtWidgets.QWidget):
         elif auto_check:
             self._set_status("Select a node in /stage first.")
 
+    def _refresh_from_node(self) -> None:
+        """Drop a node that was deleted, and take what was edited on the node since it was read."""
+        if self._node is not None and not _is_lop_node(self._node):
+            self._node = None
+            self.render_snapshot(PanelSnapshot())
+        if _is_web_export_node(self._node):
+            self._load_from_node_parms(self._node)
+
+    def _on_hip_event(self, event) -> None:
+        if str(event).endswith("AfterClear"):  # a new or another scene: nothing here is about it
+            self._node = None
+            self.show_report()
+            self.render_snapshot(PanelSnapshot())
+
+    def _watch_hip(self, on: bool) -> None:
+        hip = getattr(_try_hou(), "hipFile", None)
+        try:
+            (hip.addEventCallback if on else hip.removeEventCallback)(self._on_hip_event)
+        except Exception:  # no Houdini, or the callback is already gone
+            pass
+
     def _load_from_node_parms(self, node) -> None:
         self._syncing_parms = True
         try:
@@ -402,32 +432,37 @@ class WebExportPanel(QtWidgets.QWidget):
                     self.format_buttons[fmt].setChecked(bool(node.parm(name).eval()))
             out = node.parm("outdir")
             if out is not None:
-                self.outdir_edit.setText(out.unexpandedString() if hasattr(out, "unexpandedString") else out.evalAsString())
+                try:
+                    self.outdir_edit.setText(out.unexpandedString())
+                except Exception:  # an expression has no unexpanded text
+                    self.outdir_edit.setText(out.evalAsString())
             for name, (read, write, _changed) in self._parm_widgets.items():
                 if node.parm(name) is not None:
                     write(type(read())(node.parm(name).eval()))
         finally:
             self._syncing_parms = False
 
-    def _push_to_node_parms(self, *_args) -> None:
-        """Write what differs. A parm the artist did not change here keeps its expression or keyframes."""
+    def _push(self, name: str, value) -> None:
+        """Write the one parm the artist changed here. The others may have been edited on the node since."""
         node = self._node
-        if self._syncing_parms or not _is_web_export_node(node):
+        if self._syncing_parms or not _is_web_export_node(node) or node.parm(name) is None:
             return
-        values = {name: read() for name, (read, _write, _changed) in self._parm_widgets.items()}
-        values.update({name: self.format_buttons[fmt].isChecked() for fmt, name in FORMAT_PARMS.items()})
-        for name, value in values.items():
-            parm = node.parm(name)
-            if parm is not None and type(value)(parm.eval()) != value:
-                parm.set(int(value) if isinstance(value, bool) else value)
-        out, text = node.parm("outdir"), self.outdir_edit.text().strip() or "$HIP/web_export"
-        if out is not None and text != (out.unexpandedString() if hasattr(out, "unexpandedString") else out.evalAsString()):
-            out.set(text)
+        try:
+            node.parm(name).set(int(value) if isinstance(value, bool) else value)
+        except Exception as exc:  # locked, or an asset without permission
+            self._load_from_node_parms(node)
+            self._set_status(f"Could not set {node.parm(name).description()}: {exc}")
 
-    def _on_formats_changed(self, _checked: bool) -> None:
+    def _push_outdir(self) -> None:
+        text = self.outdir_edit.text().strip() or "$HIP/web_export"
+        if self.outdir_edit.isModified():
+            self.outdir_edit.setModified(False)
+            self._push("outdir", text)
+
+    def _on_format_changed(self, fmt: str, on: bool) -> None:
         if self._syncing_parms:
             return
-        self._push_to_node_parms()
+        self._push(FORMAT_PARMS[fmt], on)
         self.render_snapshot(PanelSnapshot())  # the answer was for another set of formats
 
     def _selected_formats(self) -> list[str]:
@@ -446,6 +481,8 @@ class WebExportPanel(QtWidgets.QWidget):
         )
 
     def _resolved_outdir(self) -> str:
+        if _is_web_export_node(self._node) and self._node.parm("outdir") is not None:
+            return self._node.parm("outdir").evalAsString()
         raw = self.outdir_edit.text().strip() or "$HIP/web_export"
         hou = _try_hou()
         return hou.text.expandString(raw) if hou is not None else os.path.expandvars(raw)
@@ -474,11 +511,11 @@ class WebExportPanel(QtWidgets.QWidget):
         self._run("Check")
 
     def run_export(self) -> None:
-        self._push_to_node_parms()
         self._run("Export")
 
     def _run(self, action: str) -> None:
         self.show_report()
+        self._refresh_from_node()
         node, ours = self._node, _is_web_export_node(self._node)
         path = node.path() if node is not None else ""
         formats = self._selected_formats()
@@ -496,7 +533,12 @@ class WebExportPanel(QtWidgets.QWidget):
                     reports = api.check(stage, formats, jev_on=self.cb_jev.isChecked())
                 else:
                     out_dir = self._resolved_outdir()
-                    results = api.export(stage, formats, out_dir, self._current_settings(), jev_on=self.cb_jev.isChecked())
+                    if ours:  # the node's own values: a spin box here rounds what it shows
+                        from .. import hou_node
+                        settings = hou_node.web_settings(node)
+                    else:
+                        settings = self._current_settings()
+                    results = api.export(stage, formats, out_dir, settings, jev_on=self.cb_jev.isChecked())
                     reports = [r.report for r in results]
                     files = sum(len(r.files) for r in results)
                     line = f"Export: wrote {files} file(s) to {out_dir}." if files else "Export: nothing was written."
@@ -513,14 +555,19 @@ class WebExportPanel(QtWidgets.QWidget):
                 hou_node._publish_error(node, action, exc)
             self.render_snapshot(build_snapshot(node_path=path, error=f"{action}: {exc}"))
 
-    def run_preview(self, embed: bool = True) -> None:
-        """The exported page, here in the panel; in a browser when asked or when Qt has no web view."""
+    def run_preview(self, embed: bool = PREVIEW_INSIDE) -> None:
+        """The exported page, in a browser or here in the panel. It says when the page was written."""
+        self._refresh_from_node()
         out_dir = self._resolved_outdir()
         url = preview.page_url(out_dir)
         if url:
-            if not embed or os.environ.get("WEBEXPORT_NO_EMBED") == "1" or not self._show_web(url):
+            written = datetime.fromtimestamp(preview.find_page(out_dir).stat().st_mtime)
+            when = f"Exported {written:%d %b at %H:%M}"  # after a blocked export, this is the one before it
+            if embed and self._show_web(url, when):
+                self._set_status(when)
+            else:
                 self._open_browser(url)
-                self._set_status("Opened the page in your browser.")
+                self._set_status(f"Opened in your browser. {when}.")
             return
         if _is_web_export_node(self._node) and os.path.isdir(out_dir) and os.listdir(out_dir):
             from .. import hou_node  # no glTF page here: the USD folder has its own viewer
@@ -534,7 +581,7 @@ class WebExportPanel(QtWidgets.QWidget):
         if os.environ.get("WEBEXPORT_NO_BROWSER") != "1":
             webbrowser.open(url)
 
-    def _show_web(self, url: str) -> bool:
+    def _show_web(self, url: str, when: str) -> bool:
         if self._web is None:
             try:
                 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -548,11 +595,14 @@ class WebExportPanel(QtWidgets.QWidget):
             bar = QtWidgets.QHBoxLayout()
             bar.setContentsMargins(*[self._px(n) for n in (12, 8, 12, 8)])
             bar.addWidget(_button("Back to the report", "Action", self.show_report))
-            bar.addStretch(1)
+            self.preview_label = _label("", "Quiet")
+            bar.addSpacing(self._px(12))
+            bar.addWidget(self.preview_label, 1)
             bar.addWidget(_button("Open in a browser", "Action", lambda: self._open_browser(self._web.url().toString())))
             col.addLayout(bar)
             col.addWidget(self._web, 1)
             self.pages.addWidget(self.preview_page)
+        self.preview_label.setText(when)
         self._web.setUrl(QtCore.QUrl(url))
         self.pages.setCurrentWidget(self.preview_page)
         return True
@@ -682,7 +732,10 @@ class WebExportPanel(QtWidgets.QWidget):
             self._copy(finding.things[0], "the path")
             return
         try:
-            self._node.parent().setSelection(prims)
+            network = self._node.parent()  # inside a subnet the LOP network is further up
+            while not hasattr(network, "setSelection"):
+                network = network.parent()
+            network.setSelection(prims)
         except Exception:
             self._copy(prims[0], "the prim path")
             return
@@ -698,7 +751,7 @@ class WebExportPanel(QtWidgets.QWidget):
         chosen = QtWidgets.QFileDialog.getExistingDirectory(self, "Output folder", self._resolved_outdir())
         if chosen:
             self.outdir_edit.setText(chosen)
-            self._push_to_node_parms()
+            self._push("outdir", chosen)
 
     def _open_outdir(self) -> None:
         folder = self._resolved_outdir()
@@ -753,4 +806,5 @@ def open_panel(interface_name: str = "web_export_panel") -> WebExportPanel | Non
         tab.showToolbar(False)
     tab.setActiveInterface(iface)
     tab.setIsCurrentTab()
-    return tab.activeInterfaceRootWidget()
+    # Houdini may build the widget a moment later; then the panel that just came up is the one
+    return tab.activeInterfaceRootWidget() or next(iter(_LIVE_PANELS), None)

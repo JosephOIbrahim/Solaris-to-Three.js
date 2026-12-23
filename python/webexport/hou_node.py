@@ -14,6 +14,7 @@ The in-chain badge reads three hidden parameters this module writes: `check_verd
 """
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import shutil
@@ -76,8 +77,19 @@ def _put(node, parm_name, value):
         p.set(value)
 
 
+def _no_undo():
+    """The report is an answer, not an edit: Ctrl+Z after a Check must undo the artist's last change."""
+    undos = getattr(hou, "undos", None)
+    return undos.disabler() if undos is not None else contextlib.nullcontext()
+
+
 def publish(node, reports, headline=""):
     """Write the report text and the hidden verdict the badge reads."""
+    with _no_undo():
+        _publish(node, reports, headline)
+
+
+def _publish(node, reports, headline):
     text = "\n\n".join(r.render_text() for r in reports) if reports else "No stage to report on."
     if headline:
         text = headline + "\n\n" + text
@@ -120,10 +132,11 @@ def _out_dir(node) -> str:
 def _publish_error(node, action: str, exc: Exception):
     """Record an unexpected failure loudly on the node so a stale GO verdict never remains."""
     msg = f"Error: {exc}"
-    _put(node, "report", f"{action}: {msg}")
-    _put(node, "check_verdict", VERDICT_CODE["FIX FIRST"])
-    _put(node, "check_message", msg)
-    _put(node, "check_enable", 1)
+    with _no_undo():
+        _put(node, "report", f"{action}: {msg}")
+        _put(node, "check_verdict", VERDICT_CODE["FIX FIRST"])
+        _put(node, "check_message", msg)
+        _put(node, "check_enable", 1)
     _refresh_badge(node)
 
 

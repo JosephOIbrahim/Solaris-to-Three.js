@@ -8,6 +8,7 @@ this module only locates LOP nodes, wires the HDA, and opens/drives the panel.
 """
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 import hou
@@ -49,19 +50,24 @@ def _status(message: str, severity=None) -> None:
         pass
 
 
-def active_lop_network(kwargs: dict[str, Any] | None = None):
+def _holds_lops(node) -> bool:
+    category = node.childTypeCategory() if node is not None else None  # None for a node with no network
+    return category is not None and category.name() == "Lop"
+
+
+def active_lop_network(kwargs: dict[str, Any] | None = None, create: bool = False):
     """Best Solaris LOP network: current pane's LOP pwd, selected node's parent, or /stage."""
     kwargs = kwargs or {}
     pane = kwargs.get("pane")
     if pane is not None and hasattr(pane, "pwd"):
         pwd = pane.pwd()
-        if pwd is not None and pwd.childTypeCategory().name() == "Lop":
+        if _holds_lops(pwd):
             return pwd
 
     for node in hou.selectedNodes():
         if _is_lop_node(node):
             return node.parent()
-        if node.childTypeCategory().name() == "Lop":
+        if _holds_lops(node):
             return node
 
     ui = getattr(hou, "ui", None)
@@ -69,15 +75,15 @@ def active_lop_network(kwargs: dict[str, Any] | None = None):
         net_pane = ui.paneTabOfType(hou.paneTabType.NetworkEditor)
         if net_pane is not None and hasattr(net_pane, "pwd"):
             pwd = net_pane.pwd()
-            if pwd is not None and pwd.childTypeCategory().name() == "Lop":
+            if _holds_lops(pwd):
                 return pwd
 
     stage = hou.node("/stage")
-    if stage is not None and stage.childTypeCategory().name() == "Lop":
+    if _holds_lops(stage):
         return stage
 
     obj = hou.node("/obj")
-    if obj is not None:
+    if create and obj is not None:
         return obj.createNode("lopnet", "stage")
     return None
 
@@ -113,8 +119,14 @@ def find_web_export_node(kwargs: dict[str, Any] | None = None):
 
 
 def add_web_export_node(kwargs: dict[str, Any] | None = None):
-    """Create a Web Export LOP in /stage (or active LOP net), wired below the current LOP."""
-    net = active_lop_network(kwargs)
+    """Create a Web Export LOP in /stage (or active LOP net), wired below the current LOP. One undo."""
+    undos = getattr(hou, "undos", None)
+    with undos.group("Add Web Export") if undos is not None else contextlib.nullcontext():
+        return _add_web_export_node(kwargs)
+
+
+def _add_web_export_node(kwargs):
+    net = active_lop_network(kwargs, create=True)
     if net is None:
         _status("Web Export: could not find or create a Solaris LOP network.",
                 getattr(hou.severityType, "Error", None))

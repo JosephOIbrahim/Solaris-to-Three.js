@@ -16,7 +16,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - `npm run test:page`, which exports the fixture, serves the folder from a bare static server and checks lights, looks, sky direction and every request. CI runs it.
 - `tests/test_webexport_honest_report.py`, one small stage for each case above and below.
 - **A new Python Panel for Houdini 22.** One row per thing in the scene with a mark for each format, plain words, and Check, Export and Preview in one place. `webexport.findings.group()` does the grouping. It docks beside the scene graph.
-- **Preview inside the panel**, from any output folder, with no Node.js: `webexport.preview` serves the export folder to this machine only. It falls back to the browser.
+- **Preview from any output folder**, with no Node.js, in a browser or, as a trial, inside the panel: `webexport.preview` serves the export folder to this machine only.
 - **Show the Shelf** in the Web Export menu, and an icon for each shelf tool.
 - `tests/test_webexport_panel.py` drives the real widget on a stand-in Solaris network. It needs PySide6 and skips without it.
 
@@ -30,7 +30,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Fixed
 
 - Clicking a prim in the panel now selects it. It called a scene graph method Houdini does not have, so it only copied the path.
-- The panel kept the last node's report on screen after you selected another node, and rewrote every parameter on any edit, which replaced expressions.
+- The panel kept the last node's report on screen after you selected another node, and rewrote every parameter on any edit, which reverted edits made on the node and replaced expressions.
+- **Check** no longer fills the undo history.
 - The shelf's **Check** ran the check twice.
 - **Preview** on an export outside `stages/` opened the viewer on its sample scene. It opens your page when glTF was exported.
 - The panel said "kept" in green wherever a format had no line for a feature, even when that format reported the same missing file under another name. It now says "not reported".

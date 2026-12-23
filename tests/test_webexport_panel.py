@@ -38,7 +38,8 @@ class Parm:
     def evalAsString(self):
         return str(self.value)
 
-    unexpandedString = evalAsString
+    def unexpandedString(self):
+        return str(self.value)
 
     def set(self, value):
         self.value, self.sets = value, self.sets + 1
@@ -133,6 +134,26 @@ class PanelTests(unittest.TestCase):
         self.panel.ws_exposure.setValue(1.5)
         self.assertEqual({n: p.value for n, p in node.parms.items() if p.sets}, {"fmt_x3d": 1, "web_exposure": 1.5})
 
+    def test_an_edit_on_the_node_survives_the_panel(self):
+        node = self.export_node()
+        self.panel.set_target_node(node)
+        node.parms["web_title"].value, node.parms["web_bgblur"].value = "Edited on the node", 0.333
+        self.panel.format_buttons["x3d"].click()
+        self.assertEqual(node.parm("web_title").eval(), "Edited on the node")
+        with mock.patch.object(self.widget.api, "export", return_value=[]) as export:
+            self.panel.run_export()
+        self.assertEqual((export.call_args[0][3].title, export.call_args[0][3].backgroundBlur), ("Edited on the node", 0.333))
+        self.assertEqual(node.parms["web_bgblur"].sets, 0)
+
+    def test_a_deleted_node_or_a_new_scene_clears_the_answer(self):
+        for lose in (lambda n: setattr(n, "type", mock.Mock(side_effect=RuntimeError("deleted"))),
+                     lambda _n: self.panel._on_hip_event("hipFileEventType.AfterClear")):
+            node = self.export_node(DIRTY)
+            self.panel.set_target_node(node, auto_check=True)
+            lose(node)
+            self.panel.run_check()
+            self.assertEqual((self.panel.sub_label.text(), self.names()), ("Select a node in /stage first.", []))
+
     def test_another_node_never_shows_the_last_nodes_answer(self):
         self.panel.set_target_node(self.export_node(DIRTY), auto_check=True)
         other = Node(self.network, "/stage/shot", "sublayer", Usd.Stage.Open(str(CLEAN)))
@@ -160,12 +181,14 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(self.panel.head_label.text(), "Exported.")
         self.assertTrue(list(self.out.glob("*.glb")))
         with mock.patch.object(self.panel, "_show_web", return_value=True) as show:
-            self.panel.run_preview()
+            self.panel.run_preview(embed=True)
         self.assertRegex(show.call_args[0][0], r"^http://127\.0\.0\.1:\d+/\w+\.html$")
         with mock.patch.object(self.panel, "_show_web", return_value=False), \
              mock.patch.object(self.panel, "_open_browser") as browser:  # no web view in this Qt
+            self.panel.run_preview(embed=True)
             self.panel.run_preview()
-        browser.assert_called_once()
+        self.assertEqual(browser.call_count, 2)
+        self.assertRegex(self.panel.status_label.text(), r"Exported \d\d \w+ at \d\d:\d\d")
 
     def test_a_failure_is_shown_and_reaches_the_node(self):
         node = self.export_node()

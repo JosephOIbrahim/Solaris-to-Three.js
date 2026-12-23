@@ -46,7 +46,7 @@ Check a Solaris stage for the web, fix what stops it, export it and preview the 
 * **Check** reads the stage and writes nothing. Each row is one thing in your scene.
 * Click a prim to select it in the scene graph. Click a file to copy its path.
 * The format names switch each format on or off.
-* **Export** writes every format that nothing stops. **Preview** shows the page here.
+* **Export** writes every format that nothing stops. **Preview** opens the page.
 ]]></help>
   </interface>
 </pythonPanelDocument>
