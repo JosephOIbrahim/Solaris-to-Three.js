@@ -100,6 +100,16 @@ class SolarisTimeTest(unittest.TestCase):
         points = [float(n) for n in next(root.iter("Coordinate")).get("point").replace(",", " ").split()]
         self.assertEqual(set(points[1::3]), {12.0})
 
+    def test_a_saved_layer_with_one_sample_is_not_lost_motion(self):
+        """Many published USD files hold one sample per attribute. Nothing about them moves."""
+        saved = self.out / "saved.usda"
+        source = lop_stage([12])
+        source.GetRootLayer().Export(str(saved))
+        live = Usd.Stage.CreateInMemory()  # what a Sublayer LOP gives: the file under a layer in memory
+        live.GetRootLayer().subLayerPaths.append(str(saved))
+        self.assertTrue(live.GetPrimAtPath("/scene/ball/mesh"))
+        self.assertNotIn("one_frame", {i.feature for i in api.check(live, ["gltf"])[0].items})
+
     def test_a_still_network_reports_nothing(self):
         doc, items = self.gltf(lop_stage([]))
         self.assertFalse(doc.get("animations"))
