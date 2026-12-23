@@ -47,6 +47,7 @@ class RendererSceneTest(unittest.TestCase):
         return {i.feature: i for i in api.check(self.stage, [fmt])[0].items}
 
     def test_a_texture_only_the_renderer_reads_is_neither_blocked_nor_counted(self):
+        shader(self.stage, "/w/mat/loose", "PxrTexture", "./grain.tex")  # connected to nothing
         for fmt in ("gltf", "x3d"):
             found = self.features(fmt)
             self.assertNotIn("image_format", found, fmt)
@@ -70,7 +71,8 @@ class RendererSceneTest(unittest.TestCase):
         UsdLux.LightAPI(key.GetPrim()).GetLightLinkCollectionAPI().CreateIncludeRootAttr(False)
         rim = UsdLux.SphereLight.Define(self.stage, "/w/rim")
         UsdLux.LightAPI(rim.GetPrim()).GetShadowLinkCollectionAPI().CreateExcludesRel().AddTarget("/w/tri")
-        self.assertEqual(self.features()["light_linking"].examples, ["/w/key", "/w/rim"])
+        for fmt in ("gltf", "usd_folder"):
+            self.assertEqual(self.features(fmt)["light_linking"].examples, ["/w/key", "/w/rim"], fmt)
 
     def test_a_light_filter_is_named(self):
         lamp = UsdLux.SphereLight.Define(self.stage, "/w/lamp")

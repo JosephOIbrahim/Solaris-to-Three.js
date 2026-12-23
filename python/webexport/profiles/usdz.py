@@ -40,7 +40,7 @@ PACKED_PATHS = "made relative and packed into the .usdz"
 BROWSER_ONLY = {
     "materialx_no_uv", "dome_texture", "unbound_mesh", "approximated_light", "ignored_light",
     "untested_prim_type", "renderer_only_shader", "unrecognised_shader", "proxy_guide_prims",
-    "untested_materialx_node", "rect_light", "disk_light", "dome_light",
+    "untested_materialx_node", "rect_light", "disk_light", "dome_light", "light_linking",
 }
 # Lights Quick Look does not light with. The prim and its values are in the archive all the same.
 QUICKLOOK_IGNORES = {"RectLight", "DiskLight", "DomeLight", "DomeLight_1", "GeometryLight", "MeshLight"}

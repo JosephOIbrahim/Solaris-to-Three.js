@@ -62,7 +62,7 @@ class MaterialFact:
     path: str
     kind: MaterialKind                # materialx: a MaterialX surface; preview: UsdPreviewSurface; other: the rest
     shader_id: str | None             # info:id of the surface shader; None when nothing is connected
-    textures: list[str] = field(default_factory=list)  # asset paths the surface it exports reads, as authored
+    textures: list[str] = field(default_factory=list)  # asset paths its network reads, as authored; not another renderer's
     left_behind: list[str] = field(default_factory=list)  # "RenderMan PxrSurface": beside the surface the web reads
 
 
@@ -298,24 +298,34 @@ def _surface(mat):
     return "other", sid
 
 
-def _surface_network(mat_prim):
-    """Prim paths feeding the surface a flat format reads. A renderer's own surface beside it (RenderMan,
-    Arnold) reads other files, and those never reach the export."""
-    shader = surface_shader(UsdShade.Material(mat_prim))
-    if not shader:
-        return []
-    stack, order = [shader.GetPrim()], []
+def _feeding(start) -> set[str]:
+    """The path of every prim that feeds these shaders, the shaders included."""
+    stack, found = list(start), set()
     while stack:
         prim = stack.pop()
-        if str(prim.GetPath()) in order:
+        if str(prim.GetPath()) in found:
             continue
-        order.append(str(prim.GetPath()))
+        found.add(str(prim.GetPath()))
         api = UsdShade.ConnectableAPI(prim)
-        # a material's outputs lead to every other renderer's surface: only its inputs feed this one
+        # a material's outputs lead to every renderer's surface: only its inputs feed this one
         ports = list(api.GetInputs()) + ([] if prim.IsA(UsdShade.Material) else list(api.GetOutputs()))
         for port in ports:
             stack += [q for s in UsdShade.ConnectableAPI.GetConnectedSources(port)[0] if (q := s.source.GetPrim())]
-    return order
+    return found
+
+
+def _renderer_only(mat) -> set[str]:
+    """Prims that feed another renderer's surface (RenderMan, Arnold) and not the one a flat format
+    reads: their files never reach the export. A loose node counts here only when it is a renderer's own
+    (PxrTexture); a loose UsdUVTexture is still reported, since connecting it brings its file in."""
+    theirs = [s.source.GetPrim() for out in mat.GetOutputs()
+              if out.GetBaseName().rpartition(":")[0] not in ("", "mtlx")
+              for s in UsdShade.ConnectableAPI.GetConnectedSources(out)[0]]
+    read = surface_shader(mat)
+    used = _feeding([read.GetPrim()] if read else [])
+    foreign = {str(p.GetPath()) for p in Usd.PrimRange(mat.GetPrim(), Usd.TraverseInstanceProxies())
+               if p.IsA(UsdShade.Shader) and (sid := _shader_id(UsdShade.Shader(p))) and not sid.startswith(("Usd", "ND_"))}
+    return (_feeding(p for p in theirs if p) | foreign) - used
 
 
 RENDERERS = {"ri": "RenderMan", "arnold": "Arnold", "kma": "Karma", "karma": "Karma", "vray": "V-Ray",
@@ -605,7 +615,10 @@ def gather(stage: Usd.Stage, track_types: Iterable[str] = ()) -> StageFacts:
     for mp in material_prims:
         kind, sid = _surface(UsdShade.Material(mp))
         texs = []
-        for p in _surface_network(mp):
+        unread = _renderer_only(UsdShade.Material(mp))
+        for p in _network(mp):
+            if p in unread:
+                continue
             for x in assets_by_prim.get(p, ()):
                 if x not in texs:
                     texs.append(x)

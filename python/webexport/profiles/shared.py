@@ -68,6 +68,13 @@ def left_behind_items(inv: Inventory) -> list[LossItem]:
             for say, materials in found.items() for paths in ([materials] if many else [[p] for p in materials])]
 
 
+def linked_items(stage: Usd.Stage, lights) -> list[LossItem]:
+    """Lights Houdini aims at some objects only: a browser has no such links."""
+    linked = [light.path for light in lights if light_linked(stage.GetPrimAtPath(light.path))]
+    return [_item("changes", "light_linking", linked, "left out; every light hits every object",
+                  "expect it brighter: lower the exposure, or export with fewer lights")] if linked else []
+
+
 def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeCode) -> list[LossItem]:
     if stage is None:
         return []
@@ -131,13 +138,8 @@ def stage_items(stage: Usd.Stage | None, inv: Inventory, fmt: str, tc: Usd.TimeC
                 shaped[light.path] = names
     if shaped:
         items.append(_item("changes", "light_shaping", _lines(shaped), "left out; the light shines unshaped"))
-    drawn_lights = PUNCTUAL if fmt == "x3d" else (*PUNCTUAL, *AREA, "DomeLight", "DomeLight_1")
-    linked = [light.path for light in inv.lights
-              if light.type in drawn_lights and light_linked(stage.GetPrimAtPath(light.path))]
-    if linked:
-        items.append(_item("changes", "light_linking", linked, "left out; every light hits every object",
-                           "expect it brighter: lower the exposure, or export with fewer lights"))
-    return items
+    kinds = PUNCTUAL if fmt == "x3d" else (*PUNCTUAL, *AREA, "DomeLight", "DomeLight_1")
+    return items + linked_items(stage, [light for light in inv.lights if light.type in kinds])
 
 
 class Ledger:
