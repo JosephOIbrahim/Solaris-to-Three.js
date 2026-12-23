@@ -385,6 +385,10 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
     QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
     QToolButton#Action::menu-indicator {{ image: none; }}
+    QMenu {{ background: {p['ground']}; color: {p['text']}; border: 1px solid {p['edge']}; padding: {px(5)} 0; font-size: {px(13)}; }}
+    QMenu::item {{ padding: {px(6)} {px(18)}; }}
+    QMenu::item:selected {{ background: {p['bright']}; color: {p['field']}; }}
+    QMenu::separator {{ height: 1px; background: {p['line']}; margin: {px(5)} 0; }}
     QWidget#WebExportPanel QLineEdit, QWidget#WebExportPanel QDoubleSpinBox {{
         background: {p['field']}; color: {p['text']}; border: 1px solid {p['line']};
         border-radius: {px(2)}; padding: {px(5)} {px(7)}; font-size: {px(13)};

@@ -23,6 +23,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Changed
 
 - **Preview** opens the three.js page when glTF is ticked and USD Folder is not.
+- The TAB menu in `/stage` has one Web Export entry, from the node itself. The shelf file used to add five more to the same submenu, among them a second "Web Export".
 - `@needle-tools/usd` is an optional dependency. `npm ci --omit=optional` installs without any PolyForm Noncommercial package; the Hydra route then does not load.
 - The glTF report counts rect and disk lights and the dome as carried by the page, and says what still differs: no shadow from an area light, one dome, `.hdr`, `.exr`, `.png` or `.jpg` skies only.
 - glTF writes one mesh for all instances of a USD prototype, where it used to write one per instance.

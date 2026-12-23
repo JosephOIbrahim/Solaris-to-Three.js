@@ -2,6 +2,8 @@
 <shelfDocument>
   <!-- Web Export custom shelf for Houdini 22 Solaris (Solaris-to-Three.js).
        Discovered automatically via packages/webexport.json (hpath -> houdini/).
+       No tool here has a toolMenuContext: the TAB menu's one Web Export entry comes from
+       the node itself (Tools.shelf in the HDA), so the shelf must not add a second one.
        All logic lives in houdini/scripts/python/webexport_shelf.py and webexport. -->
 
   <toolshelf name="web_export" label="Web Export">
@@ -14,65 +16,30 @@
 
   <tool name="webexport_add_node" label="Web Export" icon="webexport">
     <helpText><![CDATA[Adds a Web Export node below the selected node, or below the one with the display flag.]]></helpText>
-    <toolMenuContext name="network">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolMenuContext name="viewer">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolSubmenu>File IO/Export</toolSubmenu>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.add_web_export_node(kwargs)]]></script>
   </tool>
 
   <tool name="webexport_open_panel" label="Panel" icon="webexport_tool_panel">
     <helpText><![CDATA[Opens the Web Export panel beside the scene graph: check, fix, export and preview in one place.]]></helpText>
-    <toolMenuContext name="network">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolMenuContext name="viewer">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolSubmenu>File IO/Export</toolSubmenu>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.open_report_panel(kwargs)]]></script>
   </tool>
 
   <tool name="webexport_check" label="Check" icon="webexport_tool_check">
     <helpText><![CDATA[Lists what the stage will lose on its way to the web. Writes nothing.]]></helpText>
-    <toolMenuContext name="network">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolMenuContext name="viewer">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolSubmenu>File IO/Export</toolSubmenu>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.check_stage(kwargs)]]></script>
   </tool>
 
   <tool name="webexport_export" label="Export" icon="webexport_tool_export">
     <helpText><![CDATA[Writes every ticked format that nothing stops.]]></helpText>
-    <toolMenuContext name="network">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolMenuContext name="viewer">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolSubmenu>File IO/Export</toolSubmenu>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.export_stage(kwargs)]]></script>
   </tool>
 
   <tool name="webexport_preview" label="Preview" icon="webexport_tool_preview">
     <helpText><![CDATA[Opens the last exported page.]]></helpText>
-    <toolMenuContext name="network">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolMenuContext name="viewer">
-      <contextNetType>LOP</contextNetType>
-    </toolMenuContext>
-    <toolSubmenu>File IO/Export</toolSubmenu>
     <script scriptType="python"><![CDATA[import webexport_shelf
 webexport_shelf.preview_viewer(kwargs)]]></script>
   </tool>

@@ -53,6 +53,8 @@ class HoudiniAssetManifestTests(unittest.TestCase):
         shelf = shelves[0]
         self.assertEqual(shelf.get("name"), "web_export")
         self.assertEqual(shelf.get("label"), "Web Export")
+        # the HDA's own Tools.shelf is the one TAB menu entry; a context here would add a second
+        self.assertEqual(root.findall("./tool/toolMenuContext"), [])
 
         member_names = [m.get("name") for m in shelf.findall("memberTool")]
         self.assertEqual(
