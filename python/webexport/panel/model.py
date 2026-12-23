@@ -41,7 +41,7 @@ FORMAT_META: dict[str, dict[str, str]] = {
 # the verdicts as an artist would say them; the keys are the report's own
 VERDICT_WORDS: dict[str, str] = {
     "GO": "Nothing changes the look",
-    "GO, WITH NOTES": "Will look different from Karma",
+    "GO, WITH NOTES": "Will look different from your render",
     "FIX FIRST": "Held back until the red rows are fixed",
 }
 
@@ -296,7 +296,7 @@ def answer(findings: list[Finding], reports: Iterable) -> tuple[str, str]:
             sub = (f"{_names(held)} is held back." if len(held) == 1 else "Every format is held back.")
         return f"Fix {_count(blocks)} first.", sub
     if changes:
-        sub = f"{_count(changes)} will look different from Karma"
+        sub = f"{_count(changes)} will look different from your render"
         return "Ready to export.", sub + (", depending on the format." if len(reports) > 1 else ".")
     return "Ready to export.", "The checks found nothing that changes the look."
 

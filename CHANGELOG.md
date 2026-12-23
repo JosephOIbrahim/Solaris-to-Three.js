@@ -55,6 +55,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Check names lights that are linked to some objects only, and light filters. The page has neither, so a linked scene comes out brighter.
 - Check counts, and holds back on, only the textures the export reads. A RenderMan texture beside a UsdPreviewSurface no longer blocks glTF or X3D.
 - X3D put an object at the origin when Houdini gave its position as a time sample.
+- **A renderer's own material was left behind without a word.** A material with a RenderMan, Arnold or other renderer surface beside a UsdPreviewSurface or MaterialX one now has its own line in every format's report, naming what is lost and what is shown instead. It is a note to check, not a block.
 - A mesh with materials on face subsets came out in one grey material behind a **GO**, in glTF and X3D.
 - MaterialX `emission` and `base` weights were ignored, so a surface with `emission = 0` glowed white.
 - Point lights ignored the stage's units: a lamp in a centimetre stage was 10,000 times too bright. Normalized sphere and cylinder lights, and distant lights that are not normalized, now match the Hydra viewer's numbers.

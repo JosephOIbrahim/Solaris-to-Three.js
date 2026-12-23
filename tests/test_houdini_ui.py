@@ -236,7 +236,7 @@ class PanelWordsTests(unittest.TestCase):
         self.assertEqual(say(self.snap(("gltf", self.BLOCK))), ("Fix 1 thing first.", "glTF is held back."))
         some = self.snap(("usd_folder",), ("gltf", self.BLOCK), ("x3d",))
         self.assertEqual(say(some)[1], "glTF is held back. USD Folder and X3D can be exported.")
-        self.assertEqual(say(self.snap(("gltf", self.CHANGE)))[1], "1 thing will look different from Karma.")
+        self.assertEqual(say(self.snap(("gltf", self.CHANGE)))[1], "1 thing will look different from your render.")
         self.assertEqual(say(self.snap(("gltf",)))[0], "Ready to export.")
 
     def test_headline_after_an_export_names_what_was_held_back_or_failed(self):

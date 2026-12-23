@@ -23,7 +23,7 @@ from ..inventory import Inventory, animated_attributes, xform_animated
 from ..lights import AREA, DOMES, PUNCTUAL, read_light, sky_image
 from ..meshes import stage_time_code
 from ..report import LossItem
-from .shared import one_frame_items, stage_items
+from .shared import left_behind_items, one_frame_items, stage_items
 
 EMBEDDABLE = {".png", ".jpg", ".jpeg"}
 
@@ -100,7 +100,7 @@ class GltfProfile:
         if moving:
             items.append(_item("changes", "animated_attribute", moving,
                                "the current time sample only; only transforms are baked"))
-        return items + (one_frame_items(self.stage) if self.stage is not None else [])
+        return items + left_behind_items(self.inv) + (one_frame_items(self.stage) if self.stage is not None else [])
 
     def _lights(self) -> list[LossItem]:
         """Punctual lights are glTF's own. Area lights and the dome travel as extras, and only the
@@ -174,7 +174,7 @@ class GltfProfile:
         if other:
             items.append(_item("changes", "shader_not_read", other,
                                "renderer-specific or unbound shader falls back to default colour",
-                               "bind a UsdPreviewSurface for glTF"))
+                               "add a UsdPreviewSurface to the material"))
         parts = []
         if self.inv.up_axis and self.inv.up_axis.upper() != "Y":
             parts.append(f"{self.inv.up_axis}-up rotated to Y-up")

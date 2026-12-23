@@ -19,7 +19,7 @@ MARKS: dict[str, str] = {"blocks": "x", "changes": "!", "note": "-"}
 TITLES: dict[str, str] = {"blocks": "FIX FIRST", "changes": "WILL LOOK DIFFERENT", "note": "WORTH KNOWING"}
 LEADS: dict[str, str] = {
     "FIX FIRST": "{n} problem(s) stop this scene loading or looking right.",
-    "GO, WITH NOTES": "It will load. Some things will look different from Karma.",
+    "GO, WITH NOTES": "It will load. Some things will look different from your render.",
     "GO": "Nothing found that stops it. Open it in the viewer.",
 }
 WIDTH = 72
